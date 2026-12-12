@@ -1,0 +1,15 @@
+# Rivedi on the web
+
+Your [Rivedi](https://github.com/savar95x/rivedi) watch journal in a browser: the Diary, the Watchlist, title pages,
+logging and editing, adding films and shows. Everything comes from and goes to Rivedi's hidden app folder in your own
+Google Drive (scope `drive.appdata`), the same files the Android app syncs. There is no other server.
+
+Live at **https://savar95x.github.io/rivedi-web/**.
+
+- Static files, no build step: `index.html`, `app.css`, `js/*.js` (ES modules). Serve the folder with any static server.
+- `js/model.js` reads and writes the app's record format (`Model.kt`, format v2) field for field; edits change only the
+  fields they touch, so nothing the phone wrote is lost. Deletes are tombstones; the web never deletes Drive files.
+- `js/drive.js` is `Drive.kt`'s sync: one JSON file per title/watch, `appProperties.u` = updatedAt, last write wins.
+- `js/wiki.js` is `Wiki.kt` / `Maze.kt` / `Extras.kt`: Wikipedia, Wikidata and TVmaze, no keys.
+- Google sign-in: a "Web application" OAuth client in the same Cloud project as the Android client (the app folder
+  belongs to the project), with `https://savar95x.github.io` as an authorised JavaScript origin (`js/config.js`).
