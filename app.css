@@ -500,3 +500,41 @@ html.theming .search, html.theming .menu { transition: background-color .35s eas
 }
 .choices { margin-top: 12px; }
 @media (max-width: 720px) { .tonight { overflow-x: clip; } .tonight-glow { width: 100%; } }
+
+/* Talk about it (LogScreen): the signature moment, so it looks like one. */
+.talk { margin: 20px 0; padding: 22px var(--inset) 20px; border-radius: var(--radius-big); background: var(--card); display: flex; flex-direction: column; align-items: center; text-align: center; }
+.talk-title { font-family: var(--serif); font-style: italic; font-size: 26px; margin-bottom: 14px; }
+.mic { width: 80px; height: 80px; border-radius: 50%; background: var(--coral); color: var(--ink); display: inline-flex; align-items: center; justify-content: center;
+  box-shadow: 0 8px 28px rgba(226,149,122,.28); transition: transform .12s, box-shadow .2s; }
+.mic:hover { box-shadow: 0 10px 34px rgba(226,149,122,.4); }
+.mic:active { transform: scale(.95); }
+.mic svg { width: 36px; height: 36px; }
+.talk-hint { color: var(--quiet); font-size: 13px; margin-top: 12px; max-width: 420px; }
+.talk .memos { width: 100%; margin-top: 18px; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.memo-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.icon-btn.small { width: 30px; height: 30px; }
+.icon-btn.small svg { width: 16px; height: 16px; }
+.memo .wave { display: flex; align-items: center; gap: 2px; height: 28px; margin-top: 6px; }
+.memo .wave i { flex: 0 1 4px; min-width: 2px; border-radius: 2px; background: var(--outline); opacity: .7; transition: background .2s; }
+.memo .wave i.done { background: var(--coral); opacity: 1; }
+.rec-layer { position: fixed; inset: 0; z-index: 90; background: var(--page); display: flex; align-items: center; justify-content: center; opacity: 0; transform: scale(.97); transition: opacity .2s, transform .25s; }
+.rec-layer.open { opacity: 1; transform: none; }
+.rec-glow { position: absolute; inset: 0; background: radial-gradient(60% 45% at 50% 30%, var(--glow), transparent); pointer-events: none; }
+.rec-in { position: relative; width: min(560px, 100% - 40px); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; }
+.rec-name { font-family: var(--serif); font-size: 30px; line-height: 1.2; }
+.rec-time { font-variant-numeric: tabular-nums; font-size: 15px; color: var(--quiet); }
+.rec-wave { display: flex; align-items: center; gap: 3px; height: 64px; width: 100%; max-width: 360px; }
+.rec-wave i { flex: 1; height: 6%; min-height: 3px; border-radius: 3px; background: var(--coral); transition: height .1s linear; }
+.rec-words { font-family: var(--serif); font-size: 21px; line-height: 1.45; max-height: 34vh; overflow-y: auto; min-height: 64px; width: 100%; }
+.rec-words .partial { opacity: .55; }
+.rec-note { font-size: 12.5px; color: var(--quiet); min-height: 18px; max-width: 440px; }
+.rec-actions { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 24px; width: 100%; margin-top: 8px; }
+.rec-actions .btn { justify-self: end; }
+.mic.stop svg { width: 30px; height: 30px; }
+
+.dialog-layer { position: fixed; inset: 0; z-index: 95; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 20px; animation: fadeIn .15s ease; }
+.dialog { width: min(400px, 100%); background: var(--high); border-radius: 26px; padding: 24px 24px 16px; box-shadow: 0 24px 60px rgba(0,0,0,.5); }
+.dialog h2 { margin: 0 0 8px; font-family: var(--serif); font-weight: 400; font-size: 24px; }
+.dialog p { margin: 0; color: var(--quiet); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+@keyframes fadeIn { from { opacity: 0; } }

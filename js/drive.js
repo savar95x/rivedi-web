@@ -3,8 +3,8 @@
 // updatedAt, beside the voice memos. Pull what's newer in Drive, merge (last write wins), push what's newer here.
 // The web never deletes a file: deletes travel as tombstones, and the phone tidies memo audio as it always has.
 
-import { CLIENT_ID } from './config.js?v=5';
-import * as Store from './store.js?v=5';
+import { CLIENT_ID } from './config.js?v=6';
+import * as Store from './store.js?v=6';
 
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -223,6 +223,19 @@ async function upload(name, json, existing, u) {
   return remote(o);
 }
 
+/** A memo's audio into the app folder, under its own name (no appProperties: memos aren't journal items). */
+async function uploadAudio(name, blob, type) {
+  const boundary = `rivedi${Date.now()}${Math.random().toString(36).slice(2)}`;
+  const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: ['appDataFolder'] })}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`;
+  const o = await req(`${UPLOAD}/files?uploadType=multipart&fields=id,name,createdTime,modifiedTime,appProperties`, {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body: new Blob([head, blob, `\r\n--${boundary}--\r\n`], { type: `multipart/related; boundary=${boundary}` }),
+  });
+  return remote(o);
+}
+export const audioType = (file) => (file.endsWith('.ogg') ? 'audio/ogg' : file.endsWith('.webm') ? 'audio/webm' : 'audio/mp4');
+
 async function parallel(items, f, n = 8) {
   const out = new Array(items.length);
   let i = 0;
@@ -331,6 +344,24 @@ async function syncNow() {
       await Store.kvSet('index', ix);
     }
 
+    // 4. Memos recorded here: into Drive beside the journal, once a watch refers to them; a discarded one is dropped.
+    const pending = (await Store.kvGet('pendingMemos')) || [];
+    if (pending.length) {
+      await Store.flush();
+      const live = Store.referencedMemos();
+      for (const name of pending) {
+        const blob = await Store.memoBlob(name);
+        if (blob && live.has(name) && !ix.files[name]) {
+          ix.files[name] = await uploadAudio(name, blob, audioType(name));
+          await Store.kvSet('index', ix);
+        }
+        if (!live.has(name) || ix.files[name]) {
+          await Store.memoUploaded(name);
+          if (!live.has(name)) await Store.kvDelete(`memo:${name}`);
+        }
+      }
+    }
+
     await Store.flush();
     state.lastSync = Date.now();
     localStorage.setItem('rivedi.lastSync', String(state.lastSync));
@@ -346,7 +377,8 @@ async function syncNow() {
 /** True when this browser holds edits Drive doesn't have yet. */
 export async function unsynced() {
   const ix = (await Store.kvGet('index')) || { files: {} };
-  return Store.items().filter((it) => it.u > (ix.files[it.name]?.u ?? -1)).length;
+  const memos = ((await Store.kvGet('pendingMemos')) || []).length;
+  return Store.items().filter((it) => it.u > (ix.files[it.name]?.u ?? -1)).length + memos;
 }
 
 // ---------- memos ----------
@@ -356,6 +388,13 @@ const audioCache = new Map();
 /** A memo's audio from Drive, as an object URL for <audio>. */
 export async function memoUrl(file) {
   if (audioCache.has(file)) return audioCache.get(file);
+  // Recorded in this browser: play it from here, uploaded or not.
+  const mine = await Store.memoBlob(file);
+  if (mine) {
+    const url = URL.createObjectURL(mine);
+    audioCache.set(file, url);
+    return url;
+  }
   let id = ((await Store.kvGet('index')) || { files: {} }).files[file]?.id;
   if (!id) {
     const p = new URLSearchParams({ spaces: 'appDataFolder', q: `name = '${file.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`, fields: 'files(id)' });
@@ -363,7 +402,7 @@ export async function memoUrl(file) {
   }
   if (!id) throw new Error('That memo isn’t in Drive yet: open Rivedi on the phone it was recorded on');
   const blob = await req(`${API}/files/${id}?alt=media`, {}, 'blob');
-  const type = file.endsWith('.ogg') ? 'audio/ogg; codecs=opus' : 'audio/mp4';
+  const type = file.endsWith('.ogg') ? 'audio/ogg; codecs=opus' : audioType(file);
   const url = URL.createObjectURL(new Blob([blob], { type }));
   audioCache.set(file, url);
   return url;

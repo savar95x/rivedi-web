@@ -148,7 +148,18 @@ function readMemo(o) {
     durationMs: num(o, 'durationMs'),
     createdAt: num(o, 'createdAt'),
     transcript: str(o, 'transcript'),
+    wave: Array.isArray(o.wave) ? o.wave.map((v) => Math.max(0, Math.min(100, Number(v) | 0))) : [],
   };
+}
+
+/** Memo.toJson; a memo already in the file keeps its JSON exactly as the phone wrote it. */
+function memosJson(memos, before) {
+  const had = new Map((Array.isArray(before) ? before : []).filter((m) => m && typeof m.file === 'string').map((m) => [m.file, m]));
+  return memos.map((m) => had.get(m.file) || {
+    file: m.file, durationMs: m.durationMs, createdAt: m.createdAt,
+    ...(m.wave && m.wave.length ? { wave: m.wave } : {}),
+    ...(m.transcript && m.transcript.trim() ? { transcript: m.transcript.trim() } : {}),
+  });
 }
 
 export function readWatch(o) {
@@ -265,7 +276,7 @@ export function newWatchJson(w) {
   Object.assign(o, {
     context: { ...(w.context || {}) }, wanted: '', energy: w.energy || '', effort: '', bestWith: '',
     mood: w.mood || '', thoughts: w.thoughts || '', why: w.why || '', line: w.line || '',
-    memos: [], createdAt: w.createdAt, updatedAt: w.updatedAt, deleted: false,
+    memos: memosJson(w.memos || [], []), createdAt: w.createdAt, updatedAt: w.updatedAt, deleted: false,
   });
   return o;
 }
@@ -281,6 +292,7 @@ export function patchWatch(raw, w) {
   for (const [k, v] of Object.entries(set)) if (v !== undefined) o[k] = v;
   if (w.scores) Object.assign(o, scoresJson(w.scores));
   // How you watched: only the keys the log sets; an older watch's detailed setup stays as it is.
+  if (w.memos) o.memos = memosJson(w.memos, raw.memos);
   if (w.context) o.context = { ...(o.context && typeof o.context === 'object' ? o.context : {}), ...w.context };
   if (w.listedAt !== undefined) setOpt(o, 'listedAt', w.listedAt);
   o.v = FORMAT;
