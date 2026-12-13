@@ -1,13 +1,13 @@
-import * as Store from './store.js?v=6';
-import * as Drive from './drive.js?v=6';
-import * as Wiki from './wiki.js?v=6';
-import { CLIENT_ID } from './config.js?v=6';
-import * as Story from './story.js?v=6';
-import * as Voice from './voice.js?v=6';
+import * as Store from './store.js?v=7';
+import * as Drive from './drive.js?v=7';
+import * as Wiki from './wiki.js?v=7';
+import { CLIENT_ID } from './config.js?v=7';
+import * as Story from './story.js?v=7';
+import * as Voice from './voice.js?v=7';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
   ENERGY, PLACES, COMPANY, WHERE, WITH, NONE, placeOf, companyOf, howLine, notesOf, optLabel,
-} from './model.js?v=6';
+} from './model.js?v=7';
 
 // ---------- little helpers ----------
 
@@ -154,7 +154,9 @@ function shell(content, tab) {
         <a class="tab ${tab === 'watchlist' ? 'on' : ''}" href="#/watchlist">Watchlist</a>
       </nav>
       <div class="bar-end">
-        <span class="sync ${syncCls}" title="${esc(syncTxt)}"><span class="dot"></span><span class="txt">${esc(syncTxt.length > 44 ? `${syncTxt.slice(0, 42)}…` : syncTxt)}</span></span>
+        ${s.needsToken
+    ? '<button class="sync-reconnect" data-act="reconnect" aria-label="Reconnect to sync" title="Google ends a sign-in after an hour. Your edits wait here until you reconnect."><span class="dot"></span><span class="txt">Reconnect to sync</span><svg class="short" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 21v-5h-5"/></svg></button>'
+    : `<span class="sync ${syncCls}" title="${esc(syncTxt)}"><span class="dot"></span><span class="txt">${esc(syncTxt.length > 44 ? `${syncTxt.slice(0, 42)}…` : syncTxt)}</span></span>`}
         <a class="btn primary small" href="#/add" title="Add a film or show (N)">${I.plus}<span class="add-label">Add</span></a>
         <button class="avatar" data-act="menu" aria-label="Account">${esc(initial)}</button>
       </div>
@@ -167,7 +169,6 @@ function shell(content, tab) {
       <button data-act="sign-out">Sign out of this browser</button>
     </div>` : ''}
   </header>
-  ${s.needsToken ? `<div class="banner"><div><p>Google ends a sign-in after an hour. Reconnect to keep syncing; edits wait here meanwhile.</p><button class="btn primary small" data-act="reconnect">Reconnect</button></div></div>` : ''}
   <main>${content}</main>`;
 }
 
@@ -446,7 +447,8 @@ function heroBlock(t, back = true) {
   const facts = [years(t), t.kind === 'TV' ? (t.seasons ? plural(t.seasons, 'season', 'seasons') : 'Show') : '',
     t.kind === 'TV' ? (t.runtime ? `${runtime(t.runtime)} episodes` : '') : runtime(t.runtime), t.credit].filter(Boolean);
   const critics = (t.scores || []).filter((s) => s.value).map((s) => `<span class="chip">${esc(s.source)}<b>${esc(s.value)}${s.source === 'Metacritic' ? '' : ''}</b></span>`);
-  const genres = (t.genres || []).map((g) => `<span class="chip">${esc(g)}</span>`);
+  // Wikidata's fine genres ("comedy drama film") folded into plain ones (Genres.of), as the app shows them.
+  const genres = genresOf(t).slice(0, 4).map((g) => `<span class="chip">${esc(g)}</span>`);
   return `${back ? `<a class="back" href="#/diary" data-act="back">${I.back}Back</a>` : ''}
   <section class="hero">
     <div class="bg"><div class="back-art" style="${glow}${t.poster ? `background-image:url('${cssUrl(t.poster)}')` : ''}"></div></div>
@@ -1209,6 +1211,19 @@ window.addEventListener('hashchange', () => { if (talking) stopTalk(); });
 const formShape = (f) => JSON.stringify([f.precision, f.date, f.year, f.backfill, f.whole, f.seasons, f.scores, f.thoughts.trim(), f.mood.trim(), f.why.trim(),
   f.energy, f.place, f.company, f.memos.map((m) => m.file), f.spokenLines]);
 const formChanged = () => !!form && form.shape !== formShape(form);
+
+function showKeys() {
+  document.querySelector('.dialog-layer')?.remove();
+  const d = document.createElement('div');
+  d.className = 'dialog-layer';
+  const k = [['/', 'Search the list'], ['N', 'Add a film or show'], ['D', 'Diary'], ['W', 'Watchlist'], ['T', 'Tonight'], ['← →', 'Turn Tonight’s stage'],
+    ['Ctrl / ⌘ + Enter', 'Save a log'], ['Esc', 'Close, or stop recording'], ['Right-click', 'A poster or row’s quick window']];
+  d.innerHTML = `<div class="dialog keys" role="dialog" aria-modal="true" aria-labelledby="keys-t"><h2 id="keys-t">Keyboard</h2>
+    <dl>${k.map(([a, b]) => `<dt><kbd>${esc(a)}</kbd></dt><dd>${esc(b)}</dd>`).join('')}</dl>
+    <div class="dialog-actions"><button class="btn primary" data-act="discard-no">Done</button></div></div>`;
+  d.addEventListener('click', (ev) => { if (ev.target === d) d.remove(); });
+  document.body.appendChild(d);
+}
 
 function askDiscard() {
   document.querySelector('.dialog-layer')?.remove();
@@ -2042,6 +2057,15 @@ document.addEventListener('keydown', (ev) => {
   } else if (ev.key === 'n' && Drive.connected()) {
     ev.preventDefault();
     go('#/add');
+  } else if (ev.key === 't' && Drive.connected() && route().name !== 'tonight') {
+    ev.preventDefault();
+    actions['tonight-open']();
+  } else if (ev.key === 'd' && Drive.connected()) {
+    go('#/diary');
+  } else if (ev.key === 'w' && Drive.connected()) {
+    go('#/watchlist');
+  } else if (ev.key === '?' && Drive.connected()) {
+    showKeys();
   }
 });
 
