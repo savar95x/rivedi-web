@@ -1,10 +1,11 @@
-import * as Store from './store.js?v=4';
-import * as Drive from './drive.js?v=4';
-import * as Wiki from './wiki.js?v=4';
-import { CLIENT_ID } from './config.js?v=4';
+import * as Store from './store.js?v=5';
+import * as Drive from './drive.js?v=5';
+import * as Wiki from './wiki.js?v=5';
+import { CLIENT_ID } from './config.js?v=5';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
-} from './model.js?v=4';
+  ENERGY, PLACES, COMPANY, WHERE, WITH, NONE, placeOf, companyOf, howLine, notesOf, optLabel,
+} from './model.js?v=5';
 
 // ---------- little helpers ----------
 
@@ -241,6 +242,99 @@ function diaryList(q) {
   }).join('')}</div>`).join('') + end;
 }
 
+// ---------- the Diary's card slot (Spotlight.kt) ----------
+//
+// One card above the List, hidden while searching: something to do first (Memorable a few days on, then a score not
+// given yet, both for watches in the last two weeks), else a memory (this day or week in an earlier year, one with a
+// memo first; or a line you kept, the same one all day), else nothing. Only action cards can be hidden.
+
+const spotHidden = (() => {
+  try { return new Set(JSON.parse(localStorage.getItem('rivedi.spot') || '[]')); } catch { return new Set(); }
+})();
+function saveSpotHidden() {
+  // Memories and lines are keyed by day: drop older days' keys so the set never grows without end.
+  const d = `:${today()}`;
+  for (const k of [...spotHidden]) if ((k.startsWith('memory:') || k.startsWith('line:')) && !k.endsWith(d)) spotHidden.delete(k);
+  localStorage.setItem('rivedi.spot', JSON.stringify([...spotHidden]));
+}
+
+function yearsAgo(w) {
+  const n = new Date().getFullYear() - ymd(w.day).y;
+  return n === 1 ? 'A year ago' : `${n} years ago`;
+}
+
+function pickSpot() {
+  const now = today();
+  const diary = Store.diary();
+  const ok = (sp) => !spotHidden.has(sp.key);
+  const recent = diary.filter((w) => !w.watching && w.precision === 'DAY' && now - w.day >= 0 && now - w.day <= 14);
+  for (const w of recent) {
+    if (HEADLINE !== 'memorable' && w.scores.memorable == null && w.scores[HEADLINE] != null && now - w.day >= 2) {
+      const sp = { kind: 'memorable', key: `memorable:${w.id}`, w, days: now - w.day };
+      if (ok(sp)) return sp;
+    }
+  }
+  for (const w of recent) {
+    if (w.scores[HEADLINE] == null) {
+      const sp = { kind: 'rate', key: `rate:${w.id}`, w, days: now - w.day };
+      if (ok(sp)) return sp;
+    }
+  }
+  // On this day in an earlier year; else the same week (three days either side).
+  const { y, m, d } = ymd(now);
+  const earlier = diary.filter((w) => !w.watching && w.precision === 'DAY' && ymd(w.day).y < y);
+  let exact = true;
+  let mem = earlier.filter((w) => { const o = ymd(w.day); return o.m === m && o.d === d; });
+  if (!mem.length) {
+    exact = false;
+    mem = earlier.filter((w) => {
+      const o = ymd(w.day);
+      if (o.m === 2 && o.d === 29 && y % 4 !== 0) return false;
+      return Math.abs(epochDay(y, o.m, o.d) - now) <= 3;
+    });
+  }
+  mem.sort((a, b) => (b.memos.length > 0) - (a.memos.length > 0) || b.day - a.day);
+  for (const w of mem) {
+    const sp = { kind: 'memory', key: `memory:${w.id}:${now}`, w, exact };
+    if (ok(sp)) return sp;
+  }
+  const lines = [];
+  for (const t of Store.titleList()) for (const l of t.lines) lines.push([t, l]);
+  if (lines.length) {
+    lines.sort((a, b) => (a[1].id < b[1].id ? -1 : a[1].id > b[1].id ? 1 : 0));
+    const [t, l] = lines[((now % lines.length) + lines.length) % lines.length];
+    const sp = { kind: 'line', key: `line:${l.id}:${now}`, t, l };
+    if (ok(sp)) return sp;
+  }
+  return null;
+}
+
+function spotCard() {
+  const sp = pickSpot();
+  if (!sp) return '';
+  const t = sp.t || Store.title(sp.w.titleId);
+  if (!t) return '';
+  const glow = t.glow && t.glow.length ? `style="--glow:${argb(t.glow[0], 0.28)}"` : '';
+  const art = t.poster ? `<img class="fade ${fadeCls(t.poster)}" src="${esc(t.poster)}" alt="" referrerpolicy="no-referrer" ${ONLOAD}>` : '';
+  const shell = (body, href, close = false) => `<div class="hero-card" ${glow}>
+    <a class="hc-link" href="${href}" aria-label="${esc(t.name)}"></a>
+    <div class="hc-poster">${art}</div>
+    <div class="hc-body">${body}</div>
+    ${close ? `<button class="icon-btn hc-x" data-act="spot-hide" data-k="${esc(sp.key)}" aria-label="Hide this card">${I.x}</button>` : ''}
+  </div>`;
+  if (sp.kind === 'line') {
+    return shell(`<div class="hc-label">A line you kept</div><div class="hc-name one">${esc(t.name)}</div><p class="hc-quote">“${esc(sp.l.text.trim())}”</p>`, titleHref(t.id));
+  }
+  if (sp.kind === 'memory') {
+    const ago = yearsAgo(sp.w);
+    const label = sp.exact ? ago : `This week, ${ago.charAt(0).toLowerCase()}${ago.slice(1)}`;
+    return shell(`<div class="hc-label">${esc(label)}</div><div class="hc-name">${esc(t.name)}</div><div class="hc-meta"><span>${esc(heroDate(sp.w) || '')}</span>${pill(Store.headline(sp.w), 'solid')}</div>`, titleHref(t.id));
+  }
+  const ask = sp.kind === 'memorable' ? 'Still with you?' : 'No score yet';
+  const ago = sp.days === 0 ? 'Today' : sp.days === 1 ? 'Yesterday' : `${sp.days} days ago`;
+  return shell(`<div class="hc-label">${ask}</div><div class="hc-name">${esc(t.name)}</div><div class="hc-meta"><a class="btn primary small" href="#/log/edit/${enc(sp.w.id)}">Rate it</a><span>${ago}</span></div>`, titleHref(t.id), true);
+}
+
 function diaryPage() {
   const q = state.diaryQuery;
   const y = new Date().getFullYear();
@@ -264,6 +358,7 @@ function diaryPage() {
       <div class="seg" data-seg="diarySort">${[['date', 'Date'], ['rating', 'Rating']].map(([v, l]) => `<button class="${prefs.diarySort === v ? 'on' : ''}" data-act="pref" data-k="diarySort" data-v="${v}">${l}</button>`).join('')}</div>
       <div class="seg" data-seg="diaryView">${[['list', 'List'], ['gallery', 'Gallery']].map(([v, l]) => `<button class="${prefs.diaryView === v ? 'on' : ''}" data-act="pref" data-k="diaryView" data-v="${v}">${l}</button>`).join('')}</div>
     </div>
+    <div id="spot">${gallery || q ? '' : spotCard()}</div>
     <div id="list" class="${gallery ? 'is-gallery' : ''}">${diaryList(q)}</div>
   </div>`;
 }
@@ -341,7 +436,9 @@ const kindN = (k) => (k === 'TV' ? 'shows' : 'films');
 
 function heroBlock(t, back = true) {
   const glow = t.glow && t.glow.length ? `background-color:${argb(t.glow[0], 0.9)};` : '';
-  const facts = [years(t), t.kind === 'TV' ? (t.seasons ? plural(t.seasons, 'season', 'seasons') : 'Show') : '', runtime(t.runtime), t.credit].filter(Boolean);
+  // Shows: "4 seasons · 50m episodes" (TVmaze's average episode), films their running time.
+  const facts = [years(t), t.kind === 'TV' ? (t.seasons ? plural(t.seasons, 'season', 'seasons') : 'Show') : '',
+    t.kind === 'TV' ? (t.runtime ? `${runtime(t.runtime)} episodes` : '') : runtime(t.runtime), t.credit].filter(Boolean);
   const critics = (t.scores || []).filter((s) => s.value).map((s) => `<span class="chip">${esc(s.source)}<b>${esc(s.value)}${s.source === 'Metacritic' ? '' : ''}</b></span>`);
   const genres = (t.genres || []).map((g) => `<span class="chip">${esc(g)}</span>`);
   return `${back ? `<a class="back" href="#/diary" data-act="back">${I.back}Back</a>` : ''}
@@ -372,22 +469,34 @@ function memoHtml(m, key) {
 }
 
 function watchCard(t, w) {
-  const tags = [part(w, t), w.episodes && w.watching ? w.episodes : '', w.watching ? (w.stoppedAt != null ? 'Stopped' : 'Watching') : '', w.backfill ? 'From memory' : ''].filter(Boolean);
-  const others = Object.entries(w.scores).filter(([k]) => k !== HEADLINE);
+  const tags = [w.watching && w.stoppedAt == null ? '' : part(w, t), w.watching ? (w.stoppedAt != null ? 'Stopped' : '') : '', w.backfill ? 'From memory' : ''].filter(Boolean);
+  // Lighter logging (0.93.16): the headline and Memorable only; older extra scores stay in the file, unshown.
+  const memorable = HEADLINE !== 'memorable' ? w.scores.memorable : undefined;
   const lines = t.lines.filter((l) => l.watchId === w.id);
   const p = w.watching ? progress(w) : null;
+  const shelf = w.watching && w.stoppedAt == null;
+  const days = w.precision === 'DAY' ? today() - w.day : -1;
+  const nudge = !w.watching && memorable == null && HEADLINE !== 'memorable' && days >= 2 && days <= 60;
+  const how = howLine(w);
+  const notes = notesOf(w);
   return `<div class="card">
     <div class="watch-head">
-      <div><div class="when">${esc(whenText(w, true))}</div>${tags.length || p ? `<div class="tags">${esc([...(p ? [`S${p.season}${p.episode != null ? ` · E${p.episode}` : ''}`] : []), ...tags].join(' · '))}</div>` : ''}</div>
+      <div><div class="when">${esc(shelf ? `Watching · ${progressLabel(p)}` : whenText(w, true))}</div>${tags.length || (p && !shelf) ? `<div class="tags">${esc([...(p && !shelf ? [progressLabel(p)] : []), ...tags].join(' · '))}</div>` : ''}</div>
       <div class="end">${pill(w.scores[HEADLINE], 'big')}${w.watching ? '' : `<a class="btn tonal small" href="#/log/edit/${enc(w.id)}">Edit</a>`}</div>
     </div>
-    ${others.length ? `<div class="scores">${others.map(([k, v]) => `<span>${esc(axisLabel(k))}<b>${scoreText(v)}</b></span>`).join('')}</div>` : ''}
+    ${memorable != null ? `<div class="scores"><span>Memorable<b>${scoreText(memorable)}</b></span></div>` : ''}
+    ${shelf ? `<div class="part progress-actions">
+      <button class="btn primary small" data-act="plus-one" data-id="${esc(w.id)}">${I.plus}1 episode</button>
+      <a class="btn tonal small" href="#/log/finish/${enc(w.id)}">Finished it</a>
+      <button class="btn text small" data-act="stop-watching" data-id="${esc(w.id)}">Stop watching</button>
+    </div>` : ''}
+    ${nudge ? `<div class="part"><a class="nudge" href="#/log/edit/${enc(w.id)}">How memorable was it? ›</a></div>` : ''}
     ${w.memos.length ? `<div class="part">${w.memos.map((m, i) => memoHtml(m, `${w.id}-${i}`)).join('')}</div>` : ''}
     ${w.thoughts ? `<div class="part"><div class="label">Thoughts</div><p class="words">${esc(w.thoughts)}</p></div>` : ''}
-    ${w.mood ? `<div class="part"><div class="label">State of mind</div><p>${esc(w.mood)}</p></div>` : ''}
     ${w.why ? `<div class="part"><div class="label">Why this score</div><p>${esc(w.why)}</p></div>` : ''}
     ${lines.length ? `<div class="part"><div class="label">Lines</div>${lines.map((l) => `<p class="quote">“${esc(l.text)}”</p>${l.who ? `<div class="who">— ${esc(l.who)}</div>` : ''}`).join('<div style="height:10px"></div>')}</div>` : ''}
-    ${w.line ? `<div class="part"><div class="label">On your story</div><p>${esc(w.line)}</p></div>` : ''}
+    ${notes || how ? `<div class="part details">${notes ? `<p>${esc(notes)}</p>` : ''}${how ? `<p>${esc(how)}</p>` : ''}</div>` : ''}
+    ${w.line ? `<div class="part"><div class="label">On your story</div><p><i>“${esc(w.line)}”</i></p></div>` : ''}
   </div>`;
 }
 
@@ -403,7 +512,9 @@ function titlePage(id) {
       ${loose.length ? `<div class="section"><div class="group-title">Lines</div><div class="group">${loose.map((l) => `<div class="card"><p class="quote">“${esc(l.text)}”</p>${l.who ? `<div class="who">— ${esc(l.who)}</div>` : ''}</div>`).join('')}</div></div>` : ''}
       ${!ws.length && !loose.length ? `<p class="quiet" style="padding:24px var(--inset)">${onList ? `On your watchlist since ${(() => { const d = new Date(t.watchlistAt); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; })()}.` : 'Not watched yet.'}</p>` : ''}
     </div>`;
-  const actions = `<a class="btn primary" href="#/log/new/${enc(t.id)}">${ws.length ? 'Log again' : 'Log it'}</a>
+  const watching = t.kind === 'TV' ? ws.find((w) => w.watching && w.stoppedAt == null) : null;
+  const actions = `${t.kind === 'TV' && !watching ? `<button class="btn tonal" data-act="start-watching" data-id="${esc(t.id)}">Start watching</button>` : ''}
+    <a class="btn primary" href="#/log/new/${enc(t.id)}">${ws.some((w) => !w.watching) ? 'Log again' : 'Log it'}</a>
     ${onList ? `<button class="btn tonal" data-act="pin" data-id="${esc(t.id)}">${t.pinnedAt != null ? 'Unpin' : 'Pin to top'}</button>
       <button class="btn text" data-act="unlist" data-id="${esc(t.id)}">Remove from watchlist</button>`
     : `<button class="btn tonal" data-act="list" data-id="${esc(t.id)}">Add to watchlist</button>`}`;
@@ -483,7 +594,6 @@ let form = null;
 
 function newForm(titleId, w) {
   const t = Store.title(titleId) || detailsCache.get(titleId);
-  const lines = (Store.title(titleId)?.lines || []).filter((l) => w && l.watchId === w.id).map((l) => ({ id: l.id, text: l.text, who: l.who }));
   const d = ymd(w ? w.day : today());
   return {
     titleId,
@@ -500,8 +610,12 @@ function newForm(titleId, w) {
     thoughts: w?.thoughts || '',
     mood: w?.mood || '',
     why: w?.why || '',
-    line: w?.line || '',
-    lines,
+    energy: w?.energy || '',
+    place: w ? placeOf(w) : null,
+    company: w ? companyOf(w) : null,
+    placeTouched: false,
+    companyTouched: false,
+    revealed: new Set(),
     memos: w?.memos || [],
     confirmDelete: false,
     finish: false,
@@ -536,20 +650,33 @@ function nearest(axis, value, selfId) {
   return out.join(' · ');
 }
 
+/** The score (LogScreen.ScoreRow): unrated, a bar to tap where it belongs; rated, a slider in halves and − / + by a tenth. */
 function rateField(axis, f) {
   const v = f.scores[axis];
   const set = v != null;
+  const label = axis === 'memorable' ? 'How memorable was it?' : axisLabel(axis);
   return `<div class="field" data-axis="${esc(axis)}">
-    <span class="lab">${esc(axisLabel(axis))}</span>
-    <div class="rate">
-      <button class="round" data-act="score-step" data-axis="${esc(axis)}" data-d="-1" aria-label="Lower">−</button>
-      <input type="range" min="10" max="100" step="1" value="${set ? v : 70}" class="${set ? '' : 'unset'}" data-score="${esc(axis)}" aria-label="${esc(axisLabel(axis))}">
-      <button class="round" data-act="score-step" data-axis="${esc(axis)}" data-d="1" aria-label="Higher">+</button>
-      <span class="num ${set ? '' : 'unset'}">${set ? scoreText(v) : 'Not rated'}</span>
-      ${set ? `<button class="btn text small" data-act="score-clear" data-axis="${esc(axis)}">Clear</button>` : ''}
+    <div class="rate-head"><span class="lab">${esc(label)}</span>${set ? `<span class="num">${scoreText(v)}</span>` : ''}</div>
+    ${set ? `<div class="rate">
+      <button class="round" data-act="score-step" data-axis="${esc(axis)}" data-d="-1" aria-label="A tenth less" ${v <= 10 ? 'disabled' : ''}>−</button>
+      <input type="range" min="10" max="100" step="5" value="${v}" data-score="${esc(axis)}" aria-label="${esc(label)}" aria-valuetext="${scoreText(v)}">
+      <button class="round" data-act="score-step" data-axis="${esc(axis)}" data-d="1" aria-label="A tenth more" ${v >= 100 ? 'disabled' : ''}>+</button>
     </div>
-    <div class="ladder">${set ? esc(nearest(axis, v, f.id)) : 'Drag to rate · − and + move a tenth'}</div>
+    <div class="ladder">${esc(nearest(axis, v, f.id))}</div>
+    <button class="btn text small clear" data-act="score-clear" data-axis="${esc(axis)}">Clear</button>`
+    : `<button class="tap-rate" data-act="score-tap" data-axis="${esc(axis)}" aria-label="Rate ${esc(label)}: click where it belongs, 1 on the left, 10 on the right"><span>1</span><b>Tap to rate</b><span>10</span></button>`}
   </div>`;
+}
+
+/** One optional choice from a few, as chips; the chosen one again clears it (LogScreen.OneTap). */
+function oneTap(label, k, options, value) {
+  return `<div class="onetap"><span class="lab">${esc(label)}</span><div class="season-chips">${options.map(([v, l]) => `<button class="${value === v ? 'on' : ''}" data-act="onetap" data-k="${k}" data-v="${esc(v)}" aria-pressed="${value === v}">${esc(l)}</button>`).join('')}</div></div>`;
+}
+
+/** Memorable is asked later: editing a dated watch two or more days on, or once it's been given. */
+function askMemorable(f) {
+  if (f.scores.memorable != null) return true;
+  return !!f.id && !f.finish && f.precision === 'DAY' && /^\d{4}-\d{2}-\d{2}$/.test(f.date) && today() - isoToDay(f.date) >= 2;
 }
 
 function logPage() {
@@ -557,7 +684,11 @@ function logPage() {
   const t = Store.title(f.titleId) || detailsCache.get(f.titleId);
   if (!t) return '<div class="empty">This title isn’t in your journal.</div>';
   const maxSeason = Math.max(t.seasons || 0, ...f.seasons, f.kind === 'TV' && !t.seasons ? 5 : 0);
-  const axes = [HEADLINE, ...Object.keys(f.scores).filter((k) => k !== HEADLINE)];
+  // Lighter logging (0.93.16): the headline alone; Memorable only later. Old extra scores stay in the file, unshown.
+  const axes = [HEADLINE, ...(askMemorable(f) && HEADLINE !== 'memorable' ? ['memorable'] : [])];
+  const showWhy = f.why.trim() || f.revealed.has('why');
+  const showMood = f.mood.trim() || f.revealed.has('mood');
+  const chips = [!showWhy && ['why', 'Why this score'], !showMood && ['mood', 'State of mind']].filter(Boolean);
   return `<div class="narrow">
     <a class="back" href="#/diary" data-act="back">${I.back}Cancel</a>
     <h1 class="page-title">${f.id && !f.finish ? 'Edit' : 'Log'}</h1>
@@ -584,19 +715,26 @@ function logPage() {
 
     <div class="group-title">If you like</div>
     <div class="fields">
-      <div class="field"><label for="f-thoughts">Thoughts</label><textarea id="f-thoughts" data-f="thoughts" rows="4" placeholder="What stayed with you">${esc(f.thoughts)}</textarea></div>
-      <div class="field"><label for="f-mood">State of mind</label><input id="f-mood" type="text" data-f="mood" value="${esc(f.mood)}" placeholder="How you were, going in"></div>
-      <div class="field"><span class="lab">Lines you kept</span>
-        ${f.lines.map((l, i) => `<div class="line-edit"><textarea data-line="${i}" data-k="text" rows="1" placeholder="The line">${esc(l.text)}</textarea><input class="who" type="text" data-line="${i}" data-k="who" value="${esc(l.who)}" placeholder="Who says it"><button class="icon-btn" data-act="line-del" data-i="${i}" aria-label="Remove line">${I.x}</button></div>`).join('')}
-        <button class="btn tonal small" data-act="line-add">${I.plus}Add a line</button>
+      <div class="field"><label for="f-thoughts">Thoughts</label><textarea id="f-thoughts" data-f="thoughts" rows="4" placeholder="What stayed with you">${esc(f.thoughts)}</textarea>
+        ${showWhy ? `<label for="f-why" style="margin-top:16px">Why this score</label><textarea id="f-why" class="plain" data-f="why" data-opt="why" rows="2" placeholder="What earned it, what held it back">${esc(f.why)}</textarea>` : ''}
+        ${showMood ? `<label for="f-mood" style="margin-top:16px">State of mind</label><input id="f-mood" type="text" data-f="mood" data-opt="mood" value="${esc(f.mood)}" placeholder="How you were, going in">` : ''}
+        ${chips.length ? `<div class="opt-chips">${chips.map(([k, l]) => `<button class="btn tonal small" data-act="reveal" data-k="${k}">${I.plus}${l}</button>`).join('')}</div>` : ''}
+        <div class="hint">Kept a line? Add it on your phone, in Rewind → Lines.</div>
       </div>
-      <div class="field"><label for="f-why">Why this score</label><textarea id="f-why" class="plain" data-f="why" rows="2">${esc(f.why)}</textarea></div>
-      <div class="field"><label for="f-line">A line for your story</label><input id="f-line" type="text" data-f="line" value="${esc(f.line)}" placeholder="Optional"><div class="hint">The only words that ever appear on the story card.</div></div>
+    </div>
+
+    <div class="group-title">How you watched</div>
+    <div class="fields">
+      <div class="field">
+        ${oneTap('Energy', 'energy', ENERGY.map((k) => [k, optLabel(k)]), f.energy || null)}
+        ${oneTap('Where', 'place', PLACES, f.place)}
+        ${oneTap('With', 'company', COMPANY.map(([k, l]) => [k, l]), f.company)}
+      </div>
     </div>
 
     <div class="savebar">
       ${f.confirmDelete ? `<div class="confirm grow"><span class="grow">Delete this watch${f.memos.length ? ' and its voice memos' : ''}?</span><button class="btn text small" data-act="del-no">Keep</button><button class="btn primary small" data-act="del-yes">Delete</button></div>`
-    : `${f.id && !f.finish ? '<button class="btn danger" data-act="del-ask">Delete</button>' : ''}<span class="grow"></span><a class="btn text" href="#/diary" data-act="back">Cancel</a><button class="btn primary" data-act="save">${f.id && !f.finish ? 'Save' : 'Log it'}</button>`}
+    : `${f.id && !f.finish ? '<button class="btn danger" data-act="del-ask">Delete</button>' : ''}<span class="grow"></span><a class="btn text" href="#/diary" data-act="back">Cancel</a><button class="btn primary" data-act="save">${f.id && !f.finish ? 'Save' : 'Save to diary'}</button>`}
     </div>
   </div>`;
 }
@@ -629,12 +767,23 @@ function saveLog() {
     thoughts: f.thoughts.trim(),
     mood: f.mood.trim(),
     why: f.why.trim(),
-    line: f.line.trim(),
+    energy: f.energy || '',
     backfill: f.backfill,
   };
+  // Where / With: a new watch stores only what was picked; an edit stores what changed (clearing one an older
+  // watch read from its old setup stores "none", so that doesn't show through again).
+  const context = {};
+  if (f.place != null || f.placeTouched) context[WHERE] = f.place ?? NONE;
+  if (f.company != null || f.companyTouched) context[WITH] = f.company ?? NONE;
+  if (f.id) {
+    const was = Store.watch(f.id);
+    if (was && !f.placeTouched && placeOf(was) === f.place) delete context[WHERE];
+    if (was && !f.companyTouched && companyOf(was) === f.company) delete context[WITH];
+  }
+  if (Object.keys(context).length) edit.context = context;
   if (!f.id) edit.episodes = '';
   if (f.finish) edit.watching = false;
-  Store.saveWatch(edit, f.lines);
+  Store.saveWatch(edit);
   const id = f.titleId;
   form = null;
   toast(f.id && !f.finish ? 'Saved' : 'Logged');
@@ -990,6 +1139,8 @@ function renderList() {
   const box = document.getElementById('list');
   if (!box) return;
   box.innerHTML = r.name === 'watchlist' ? wlList(state.wlQuery) : diaryList(state.diaryQuery);
+  const spot = document.getElementById('spot');
+  if (spot) spot.innerHTML = state.diaryQuery || prefs.diaryView === 'gallery' ? '' : spotCard();
 }
 
 function onScroll() {
@@ -1090,6 +1241,29 @@ const actions = {
     Store.setWatchlist(id, false);
     toast(`Removed ${t.name}`, { label: 'Undo', run: () => Store.restoreWatchlist(id, watchlistAt, pinnedAt) });
   },
+  'start-watching'(el) {
+    const id = Store.startWatching(el.dataset.id);
+    const w = id && Store.watch(id);
+    if (w) toast(`Watching · ${progressLabel(progress(w))}`);
+  },
+  'plus-one'(el) {
+    const r = Store.plusOne(el.dataset.id);
+    if (r) toast(`At ${progressLabel(r)}`, { label: 'Undo', run: () => Store.editWatch(el.dataset.id, r.undo) });
+  },
+  'stop-watching'(el) {
+    const w = Store.watch(el.dataset.id);
+    const t = w && Store.title(w.titleId);
+    if (!t) return;
+    Store.editWatch(w.id, { stoppedAt: Date.now() });
+    toast(`Stopped watching ${t.name}`, { label: 'Undo', run: () => Store.editWatch(w.id, { stoppedAt: null }) });
+  },
+  'spot-hide'(el) {
+    const k = el.dataset.k;
+    spotHidden.add(k);
+    saveSpotHidden();
+    render();
+    toast('Card hidden', { label: 'Undo', run: () => { spotHidden.delete(k); saveSpotHidden(); render(); } });
+  },
   'flip-added'() {
     prefs.wlSort = prefs.wlSort === 'added-old' ? 'added' : 'added-old';
     savePrefs();
@@ -1137,15 +1311,30 @@ const actions = {
     delete form.scores[el.dataset.axis];
     render();
   },
-  'line-add'() {
-    form.lines.push({ id: crypto.randomUUID(), text: '', who: '' });
+  'score-tap'(el, ev) {
+    // Where you click along the bar: left is 1, right is 10, snapped to halves.
+    const r = el.getBoundingClientRect();
+    const x = ev.detail === 0 ? 0.65 : Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+    form.scores[el.dataset.axis] = 10 + Math.round((x * 90) / 5) * 5;
     render();
-    const all = document.querySelectorAll('[data-line][data-k=text]');
-    all[all.length - 1]?.focus();
+    document.querySelector(`[data-score="${CSS.escape(el.dataset.axis)}"]`)?.focus();
   },
-  'line-del'(el) {
-    form.lines.splice(Number(el.dataset.i), 1);
+  onetap(el) {
+    const k = el.dataset.k;
+    const v = el.dataset.v;
+    form[k] = form[k] === v ? (k === 'energy' ? '' : null) : v;
+    if (k === 'place') form.placeTouched = true;
+    if (k === 'company') form.companyTouched = true;
+    el.parentElement.querySelectorAll('button').forEach((b) => {
+      const on = b.dataset.v === form[k];
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  },
+  reveal(el) {
+    form.revealed.add(el.dataset.k);
     render();
+    document.querySelector(`[data-opt="${el.dataset.k}"]`)?.focus();
   },
   'del-ask'() { form.confirmDelete = true; render(); },
   'del-no'() { form.confirmDelete = false; render(); },
@@ -1161,16 +1350,18 @@ const actions = {
 
 function updateRate(axis) {
   const box = document.querySelector(`.field[data-axis="${CSS.escape(axis)}"]`);
-  if (!box) return render();
-  const had = box.querySelector('.num.unset');
-  if (had) return render(); // first rating: the row gains its Clear button
   const v = form.scores[axis];
+  if (!box || !box.querySelector('input[type=range]') || v == null) return render();
   const num = box.querySelector('.num');
   num.textContent = scoreText(v);
   num.classList.remove('bump');
   void num.offsetWidth;
   num.classList.add('bump');
-  box.querySelector('input[type=range]').value = v;
+  const range = box.querySelector('input[type=range]');
+  range.value = v;
+  range.setAttribute('aria-valuetext', scoreText(v));
+  box.querySelector('[data-d="-1"]').disabled = v <= 10;
+  box.querySelector('[data-d="1"]').disabled = v >= 100;
   box.querySelector('.ladder').textContent = nearest(axis, v, form.id);
 }
 
@@ -1212,16 +1403,9 @@ document.addEventListener('input', (ev) => {
     if (el.tagName === 'TEXTAREA') autosize(el);
     return;
   }
-  if (el.dataset.line != null) {
-    form.lines[Number(el.dataset.line)][el.dataset.k] = el.value;
-    if (el.tagName === 'TEXTAREA') autosize(el);
-    return;
-  }
   if (el.dataset.score) {
-    const a = el.dataset.score;
-    const wasUnset = form.scores[a] == null;
-    form.scores[a] = Number(el.value);
-    if (wasUnset) { render(); document.querySelector(`[data-score="${CSS.escape(a)}"]`)?.focus(); } else updateRate(a);
+    form.scores[el.dataset.score] = Number(el.value);
+    updateRate(el.dataset.score);
   }
 });
 document.addEventListener('change', (ev) => {

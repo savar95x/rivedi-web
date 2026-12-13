@@ -3,8 +3,8 @@
 
 import {
   readTitle, readWatch, patchTitle, patchWatch, patchWatchRaw, newTitleJson, newWatchJson, tombstoneWatch, stamp, HEADLINE,
-  progress,
-} from './model.js?v=4';
+  progress, today,
+} from './model.js?v=5';
 
 const DB = 'rivedi';
 const KV = 'kv';
@@ -157,6 +157,8 @@ export const watchesOf = (titleId) => {
   return out.sort((a, b) => b.day - a.day || b.createdAt - a.createdAt);
 };
 export const headline = (w) => w.scores[HEADLINE];
+/** Every title in the journal (not deleted). */
+export const titleList = () => [...titles.values()].map((v) => v.t).filter((t) => !t.deleted);
 export const isEmpty = () => titles.size === 0 && watches.size === 0;
 export const counts = () => ({ titles: titles.size, watches: watches.size });
 
@@ -210,7 +212,7 @@ export function setPinned(id, on) {
 
 /**
  * Saves a log (new or edited), as Store.saveWatch: stamps when each score was set, keeps how long it waited on the
- * watchlist, and takes the title off the watchlist. [lines] are this watch's lines (blank ones are dropped).
+ * watchlist, and takes the title off the watchlist. [lines], if given, are this watch's lines (blank ones are dropped).
  */
 export function saveWatch(edit, lines) {
   const before = edit.id ? watches.get(edit.id) : null;
@@ -231,11 +233,12 @@ export function saveWatch(edit, lines) {
     putWatchRaw(newWatchJson({ ...w, createdAt: t }));
   }
 
-  // Lines: this watch's are replaced in place, new ones go at the end, blank ones go.
+  // Lines: this watch's are replaced in place, new ones go at the end, blank ones go. No lines given (the log
+  // stopped asking for them in 0.93.18): they stay exactly as they are.
   const kept = [];
-  const mine = new Map(lines.filter((l) => l.text.trim()).map((l) => [l.id, l]));
+  const mine = new Map((lines || []).filter((l) => l.text.trim()).map((l) => [l.id, l]));
   let linesChanged = false;
-  for (const l of title.t.lines) {
+  if (lines) for (const l of title.t.lines) {
     if (l.watchId === w.id) {
       const e = mine.get(l.id);
       if (e) {
@@ -306,6 +309,37 @@ export function plusOne(id) {
   const undo = { progressSeason: w.progressSeason, progressEpisode: w.progressEpisode, seasons: w.seasons, whole: w.whole };
   editWatch(id, { progressSeason: s, progressEpisode: np.episode, seasons: [s], whole: false });
   return { season: s, episode: np.episode, undo };
+}
+
+/**
+ * Start watching a show (Shows.start): one already on the shelf stays; a stopped one comes back; otherwise a new watch
+ * starts at the season after the last one you finished, episode 1. Starting takes the show off the watchlist.
+ */
+export function startWatching(titleId) {
+  const v = titles.get(titleId);
+  if (!v) return null;
+  const t = v.t;
+  const ws = watchesOf(titleId);
+  const on = ws.find((w) => w.watching && w.stoppedAt == null);
+  if (on) return on.id;
+  const stopped = ws.filter((w) => w.watching && w.stoppedAt != null).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  if (stopped) {
+    editWatch(stopped.id, { stoppedAt: null });
+    if (t.watchlistAt != null) setWatchlist(titleId, false);
+    return stopped.id;
+  }
+  const last = ws.filter((w) => !w.watching).reduce((m, w) => Math.max(m, w.whole ? (t.seasons || 1) : Math.max(0, ...w.seasons)), 0);
+  const s = t.seasons ? Math.min(last + 1, t.seasons) : last + 1;
+  const now = after(t.updatedAt);
+  const id = crypto.randomUUID();
+  const raw = newWatchJson({ id, titleId, day: today(), precision: 'DAY', seasons: [s], whole: false, scores: {}, createdAt: now, updatedAt: now, listedAt: t.watchlistAt ?? null });
+  raw.watching = true;
+  raw.progressSeason = s;
+  raw.progressEpisode = 1;
+  putWatchRaw(raw);
+  if (t.watchlistAt != null) putTitleRaw(patchTitle(v.raw, { watchlistAt: null, pinnedAt: null, updatedAt: now }));
+  changed();
+  return id;
 }
 
 export function deleteWatch(id) {
