@@ -80,14 +80,20 @@ const pill = (t, cls = '') => (t == null ? '' : `<span class="pill ${cls}">${sco
 const tvMark = (t) => (t.kind === 'TV' ? `<span class="tv" title="Show">${I.tv}</span>` : '');
 const runtime = (m) => (m == null ? '' : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60 ? `${m % 60}m` : ''}`.trim() : `${m}m`);
 
+// Posters fade into place the first time they load; one already seen (a re-render, a sync) is simply there.
+const seen = new Set();
+window.__rivediSeen = seen;
+const ONLOAD = `onload="this.classList.add('in');__rivediSeen.add(this.getAttribute('src'))"`;
+const fadeCls = (url) => (seen.has(url) ? 'in' : '');
+
 function thumb(t, cls = 'thumb') {
   if (!t.poster) return `<div class="${cls}"></div>`;
-  return `<img class="${cls}" src="${esc(t.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'${cls}'}))">`;
+  return `<img class="${cls} fade ${fadeCls(t.poster)}" src="${esc(t.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" ${ONLOAD} onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'${cls}'}))">`;
 }
 function posterBox(t, extra = '') {
   const ph = `<div class="ph">${esc(t.name)}</div>`;
   const img = t.poster
-    ? `<img src="${esc(t.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+    ? `<img class="fade ${fadeCls(t.poster)}" src="${esc(t.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" ${ONLOAD} onerror="this.remove()">`
     : '';
   return `<div class="poster">${img ? ph + img : ph}${extra}</div>`;
 }
@@ -118,12 +124,13 @@ function shell(content, tab) {
   const syncCls = s.busy ? 'busy' : s.error ? 'err' : '';
   const syncTxt = s.busy ? 'Syncing…' : s.error ? s.error : s.needsToken ? 'Not syncing' : agoText(s.lastSync);
   const initial = (s.email || '?')[0].toUpperCase();
-  const theme = document.documentElement.dataset.theme || 'auto';
+  const theme = document.documentElement.dataset.theme || 'dark';
   return `
   <header class="bar">
     <div class="bar-in">
       <a class="brand" href="#/diary"><img src="icon-512.png" alt=""><span>Rivedi</span></a>
-      <nav class="tabs">
+      <nav class="tabs" data-seg="tabs">
+        <span class="ind"></span>
         <a class="tab ${tab === 'diary' ? 'on' : ''}" href="#/diary">Diary</a>
         <a class="tab ${tab === 'watchlist' ? 'on' : ''}" href="#/watchlist">Watchlist</a>
       </nav>
@@ -137,9 +144,7 @@ function shell(content, tab) {
     <div class="menu" role="menu">
       <div class="who">Synced with ${esc(s.email)}<br>Rivedi's private app folder in your Drive</div>
       <button data-act="sync-now">Sync now ${I.sync.replace('<svg', '<svg width="18" height="18"')}</button>
-      <div class="seg" style="display:flex">
-        ${['auto', 'light', 'dark'].map((t) => `<button class="${theme === t ? 'on' : ''}" data-act="theme" data-v="${t}" style="flex:1">${t === 'auto' ? 'Auto' : t === 'light' ? 'Light' : 'Dark'}</button>`).join('')}
-      </div>
+      <label class="toggle menu-row">Pure black<input type="checkbox" data-act="black" ${theme === 'black' ? 'checked' : ''}></label>
       <button data-act="sign-out">Sign out of this browser</button>
     </div>` : ''}
   </header>
@@ -193,11 +198,15 @@ function diaryList(q) {
   const byRating = prefs.diarySort === 'rating';
   const groups = diaryGroups(list, prefs.diarySort, prefs.diaryView === 'posters');
   if (prefs.diaryView === 'posters') {
-    return groups.map(([k, ws]) => `<div class="heading">${esc(k)}</div><div class="grid">${ws.map((w) => {
+    const tile = (w) => {
       const t = Store.title(w.titleId);
-      const date = w.precision === 'DAY' ? (() => { const { d, m } = ymd(w.day); return `${d} ${MONTHS[m - 1]}`; })() : w.precision === 'YEAR' ? String(ymd(w.day).y) : '';
-      return `<a class="tile" href="${titleHref(t.id)}">${posterBox(t)}<div class="cap"><div class="name">${nameWithPart(t, w)}</div><div class="sub"><span>${esc(byRating ? whenText(w) : date)}</span>${pill(Store.headline(w))}</div></div></a>`;
-    }).join('')}</div>`).join('');
+      const { d, m, y } = ymd(w.day);
+      const date = w.precision !== 'DAY' ? (byRating ? whenText(w) : '') : byRating ? `${d} ${MONTHS[m - 1]} ${y}` : `${d} ${MONTHS[m - 1]}`;
+      return `<a class="tile" href="${titleHref(t.id)}">${posterBox(t)}<div class="cap"><div class="name">${nameWithPart(t, w)}</div><div class="sub"><span>${esc(date)}</span>${pill(Store.headline(w))}</div></div></a>`;
+    };
+    // By rating the wall is one grid, best first; by date it's grouped by year.
+    if (byRating) return `<div class="grid">${groups.flatMap(([, ws]) => ws).map(tile).join('')}</div>`;
+    return groups.map(([k, ws]) => `<div class="heading">${esc(k)}</div><div class="grid">${ws.map(tile).join('')}</div>`).join('');
   }
   return groups.map(([k, ws]) => `<div class="heading">${esc(k)}</div><div class="group">${ws.map((w) => {
     const t = Store.title(w.titleId);
@@ -221,12 +230,12 @@ function diaryPage() {
   const yearLine = films || shows
     ? `<p class="subline">${[films && plural(films, 'film', 'films'), shows && plural(shows, 'show', 'shows')].filter(Boolean).map((s) => `<b>${s}</b>`).join(' · ')} in ${y}</p>`
     : '<p class="subline">&nbsp;</p>';
-  return `<div class="narrow">
+  return `<div class="narrow ${prefs.diaryView === 'posters' ? 'wide' : ''}">
     <h1 class="page-title">Diary</h1>${yearLine}
     <div class="tools">
       <label class="search">${I.search}<input id="q" type="search" placeholder="Search ${plural(Store.diary().length, 'title', 'titles')}" value="${esc(q)}" autocomplete="off"><kbd>/</kbd></label>
-      <div class="seg">${[['date', 'Date'], ['rating', 'Rating']].map(([v, l]) => `<button class="${prefs.diarySort === v ? 'on' : ''}" data-act="pref" data-k="diarySort" data-v="${v}">${l}</button>`).join('')}</div>
-      <div class="seg">${[['list', 'List'], ['posters', 'Posters']].map(([v, l]) => `<button class="${prefs.diaryView === v ? 'on' : ''}" data-act="pref" data-k="diaryView" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="seg" data-seg="diarySort">${[['date', 'Date'], ['rating', 'Rating']].map(([v, l]) => `<button class="${prefs.diarySort === v ? 'on' : ''}" data-act="pref" data-k="diarySort" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="seg" data-seg="diaryView">${[['list', 'List'], ['posters', 'Posters']].map(([v, l]) => `<button class="${prefs.diaryView === v ? 'on' : ''}" data-act="pref" data-k="diaryView" data-v="${v}">${l}</button>`).join('')}</div>
     </div>
     <div id="list">${diaryList(q)}</div>
   </div>`;
@@ -287,13 +296,13 @@ function watchlistPage() {
   const nFilms = all.filter((t) => t.kind === 'MOVIE').length;
   const nShows = all.filter((t) => t.kind === 'TV').length + Store.shelf().length;
   const count = prefs.wlKind === 'TV' ? nShows : nFilms;
-  return `<div class="narrow">
+  return `<div class="narrow ${prefs.wlView === 'posters' ? 'wide' : ''}">
     <div class="title-row"><div><h1 class="page-title">Watchlist</h1><p class="subline">${plural(all.length + Store.shelf().length, 'title', 'titles')} waiting</p></div>
-      <div class="seg">${[['MOVIE', 'Films', nFilms], ['TV', 'Shows', nShows]].map(([v, l, n]) => `<button class="${prefs.wlKind === v ? 'on' : ''}" data-act="pref" data-k="wlKind" data-v="${v}">${l}<span class="n">${n}</span></button>`).join('')}</div></div>
+      <div class="seg" data-seg="wlKind">${[['MOVIE', 'Films', nFilms], ['TV', 'Shows', nShows]].map(([v, l, n]) => `<button class="${prefs.wlKind === v ? 'on' : ''}" data-act="pref" data-k="wlKind" data-v="${v}">${l}<span class="n">${n}</span></button>`).join('')}</div></div>
     <div class="tools">
       <label class="search">${I.search}<input id="q" type="search" placeholder="Search ${plural(count, 'title', 'titles')}" value="${esc(state.wlQuery)}" autocomplete="off"><kbd>/</kbd></label>
-      <div class="seg">${[['recent', 'Newest'], ['oldest', 'Oldest']].map(([v, l]) => `<button class="${prefs.wlSort === v ? 'on' : ''}" data-act="pref" data-k="wlSort" data-v="${v}">${l}</button>`).join('')}</div>
-      <div class="seg">${[['list', 'List'], ['posters', 'Posters']].map(([v, l]) => `<button class="${prefs.wlView === v ? 'on' : ''}" data-act="pref" data-k="wlView" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="seg" data-seg="wlSort">${[['recent', 'Newest'], ['oldest', 'Oldest']].map(([v, l]) => `<button class="${prefs.wlSort === v ? 'on' : ''}" data-act="pref" data-k="wlSort" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="seg" data-seg="wlView">${[['list', 'List'], ['posters', 'Posters']].map(([v, l]) => `<button class="${prefs.wlView === v ? 'on' : ''}" data-act="pref" data-k="wlView" data-v="${v}">${l}</button>`).join('')}</div>
     </div>
     <div id="list">${wlList(state.wlQuery)}</div>
   </div>`;
@@ -528,7 +537,7 @@ function logPage() {
     <div class="fields">
       <div class="field"><span class="lab">When did you watch it?</span>
         <div class="inline">
-          <div class="seg">${[['DAY', 'On a day'], ['YEAR', 'Sometime in'], ['UNKNOWN', 'Don’t remember']].map(([v, l]) => `<button class="${f.precision === v ? 'on' : ''}" data-act="precision" data-v="${v}">${l}</button>`).join('')}</div>
+          <div class="seg" data-seg="precision">${[['DAY', 'On a day'], ['YEAR', 'Sometime in'], ['UNKNOWN', 'Don’t remember']].map(([v, l]) => `<button class="${f.precision === v ? 'on' : ''}" data-act="precision" data-v="${v}">${l}</button>`).join('')}</div>
           ${f.precision === 'DAY' ? `<input type="date" data-f="date" value="${esc(f.date)}" max="${dayToIso(today())}" style="width:auto">` : ''}
           ${f.precision === 'YEAR' ? `<input type="number" data-f="year" value="${esc(f.year)}" min="1900" max="${new Date().getFullYear()}" style="width:110px">` : ''}
         </div>
@@ -658,8 +667,12 @@ function render() {
   app.innerHTML = shell(content, tab);
   state.lastRoute = state.lastRoute || '';
   const key = location.hash;
-  if (state.lastRoute === key) window.scrollTo(0, y); else window.scrollTo(0, 0);
+  const entering = state.lastRoute !== key;
+  if (entering) window.scrollTo(0, 0); else window.scrollTo(0, y);
   state.lastRoute = key;
+  slideSegs();
+  if (entering || state.animateNext) enter(document.querySelector('main'));
+  state.animateNext = false;
   if (r.name === 'add') {
     const inp = document.getElementById('add-q');
     inp?.focus();
@@ -667,6 +680,57 @@ function render() {
   }
   onScroll();
 }
+
+// ---------- motion ----------
+
+const motionOK = () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** A page or list arriving: it fades up, its rows and posters following one after another. */
+function enter(root) {
+  if (!root || !motionOK()) return;
+  root.classList.remove('entering');
+  void root.offsetWidth;
+  let i = 0;
+  root.querySelectorAll('.row, .tile, .card, .fields > .field, .heading, .group-title').forEach((el) => {
+    if (el.getBoundingClientRect().top > window.innerHeight + 200) return; // below the fold: just there
+    el.style.setProperty('--i', String(Math.min(i++, 16)));
+  });
+  root.classList.add('entering');
+  clearTimeout(root.__enterTimer);
+  root.__enterTimer = setTimeout(() => root.classList.remove('entering'), 1200);
+}
+
+/** Segmented pills and the tab underline slide from where they were to the chosen option. */
+const segAt = new Map();
+function slideSegs() {
+  document.querySelectorAll('[data-seg]').forEach((seg) => {
+    let ind = seg.querySelector(':scope > .ind');
+    if (!ind) {
+      ind = document.createElement('span');
+      ind.className = 'ind';
+      seg.prepend(ind);
+    }
+    const on = seg.querySelector(':scope > .on');
+    if (!on) { ind.style.opacity = '0'; segAt.delete(seg.dataset.seg); return; }
+    ind.style.opacity = '';
+    const box = { x: on.offsetLeft, w: on.offsetWidth };
+    const key = seg.dataset.seg;
+    const was = segAt.get(key);
+    const put = (b) => { ind.style.transform = `translateX(${b.x}px)`; ind.style.width = `${b.w}px`; };
+    ind.style.transition = 'none';
+    put(was && motionOK() ? was : box);
+    if (was && motionOK() && (was.x !== box.x || was.w !== box.w)) {
+      void ind.offsetWidth;
+      ind.style.transition = '';
+      put(box);
+    } else {
+      requestAnimationFrame(() => { ind.style.transition = ''; });
+    }
+    segAt.set(key, box);
+  });
+}
+window.addEventListener('resize', () => { segAt.clear(); slideSegs(); });
+document.fonts?.ready.then(() => { segAt.clear(); slideSegs(); });
 
 /** Only the list under a search box, so typing keeps focus. */
 function renderList() {
@@ -737,10 +801,13 @@ const actions = {
     render();
     await Drive.sync().catch(() => {});
   },
-  theme(el) {
-    document.documentElement.dataset.theme = el.dataset.v;
-    localStorage.setItem('rivedi.theme', el.dataset.v);
-    render();
+  black(el) {
+    const on = el.checked;
+    document.documentElement.classList.add('theming');
+    document.documentElement.dataset.theme = on ? 'black' : 'dark';
+    document.querySelector('meta[name=theme-color]').content = on ? '#000000' : '#0F0F11';
+    localStorage.setItem('rivedi.theme', on ? 'black' : 'dark');
+    setTimeout(() => document.documentElement.classList.remove('theming'), 400);
   },
   async 'sign-out'() {
     menuOpen = false;
@@ -753,7 +820,10 @@ const actions = {
   pref(el) {
     prefs[el.dataset.k] = el.dataset.v;
     savePrefs();
+    const y = window.scrollY;
     render();
+    enter(document.getElementById('list'));
+    window.scrollTo(0, Math.min(y, document.querySelector('.tools')?.offsetTop ?? 0));
   },
   pin(el) {
     const t = Store.title(el.dataset.id);
@@ -833,7 +903,11 @@ function updateRate(axis) {
   const had = box.querySelector('.num.unset');
   if (had) return render(); // first rating: the row gains its Clear button
   const v = form.scores[axis];
-  box.querySelector('.num').textContent = scoreText(v);
+  const num = box.querySelector('.num');
+  num.textContent = scoreText(v);
+  num.classList.remove('bump');
+  void num.offsetWidth;
+  num.classList.add('bump');
   box.querySelector('input[type=range]').value = v;
   box.querySelector('.ladder').textContent = nearest(axis, v, form.id);
 }
@@ -848,7 +922,7 @@ document.addEventListener('click', (ev) => {
   if (!el) return;
   const f = actions[el.dataset.act];
   if (f) {
-    ev.preventDefault();
+    if (el.tagName !== 'INPUT') ev.preventDefault(); // a checkbox must still tick
     f(el, ev);
   }
 });

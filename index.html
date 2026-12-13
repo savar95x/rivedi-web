@@ -1,24 +1,29 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="auto">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Rivedi</title>
   <meta name="description" content="Rivedi on the web: your watch journal, from your own Google Drive.">
-  <meta name="theme-color" content="#0F0F11" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#FAF9F6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F0F11">
+  <meta name="color-scheme" content="dark">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <link rel="icon" href="icon-64.png" type="image/png">
+  <link rel="icon" href="favicon-64.png" sizes="64x64" type="image/png">
+  <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap">
-  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="app.css?v=2">
   <script>
-    try { document.documentElement.dataset.theme = localStorage.getItem('rivedi.theme') || 'auto'; } catch (e) {}
+    try {
+      var black = localStorage.getItem('rivedi.theme') === 'black';
+      document.documentElement.dataset.theme = black ? 'black' : 'dark';
+      document.querySelector('meta[name=theme-color]').content = black ? '#000000' : '#0F0F11';
+    } catch (e) {}
   </script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js?v=2"></script>
 </head>
 <body>
   <div id="app" aria-live="polite"></div>
