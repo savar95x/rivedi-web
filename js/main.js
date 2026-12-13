@@ -1,10 +1,12 @@
-import * as Store from './store.js?v=4';
-import * as Drive from './drive.js?v=4';
-import * as Wiki from './wiki.js?v=4';
-import { CLIENT_ID } from './config.js?v=4';
+import * as Store from './store.js?v=5';
+import * as Drive from './drive.js?v=5';
+import * as Wiki from './wiki.js?v=5';
+import { CLIENT_ID } from './config.js?v=5';
+import * as Story from './story.js?v=5';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
-} from './model.js?v=4';
+  ENERGY, PLACES, COMPANY, WHERE, WITH, NONE, placeOf, companyOf, howLine, notesOf, optLabel,
+} from './model.js?v=5';
 
 // ---------- little helpers ----------
 
@@ -33,6 +35,8 @@ const I = {
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
   replay: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6"/><path d="M4 4v4.6h4.6"/></svg>',
   unbookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/><path d="M9.5 10h5"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.1 6.4 6.4 2.1-6.4 2.1L12 19.5l-2.1-6.4L3.5 11l6.4-2.1z"/></svg>',
   sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v3h3M4 13a8 8 0 0 0 14.6 4.5M20 20v-3h-3"/></svg>',
 };
 
@@ -241,6 +245,99 @@ function diaryList(q) {
   }).join('')}</div>`).join('') + end;
 }
 
+// ---------- the Diary's card slot (Spotlight.kt) ----------
+//
+// One card above the List, hidden while searching: something to do first (Memorable a few days on, then a score not
+// given yet, both for watches in the last two weeks), else a memory (this day or week in an earlier year, one with a
+// memo first; or a line you kept, the same one all day), else nothing. Only action cards can be hidden.
+
+const spotHidden = (() => {
+  try { return new Set(JSON.parse(localStorage.getItem('rivedi.spot') || '[]')); } catch { return new Set(); }
+})();
+function saveSpotHidden() {
+  // Memories and lines are keyed by day: drop older days' keys so the set never grows without end.
+  const d = `:${today()}`;
+  for (const k of [...spotHidden]) if ((k.startsWith('memory:') || k.startsWith('line:')) && !k.endsWith(d)) spotHidden.delete(k);
+  localStorage.setItem('rivedi.spot', JSON.stringify([...spotHidden]));
+}
+
+function yearsAgo(w) {
+  const n = new Date().getFullYear() - ymd(w.day).y;
+  return n === 1 ? 'A year ago' : `${n} years ago`;
+}
+
+function pickSpot() {
+  const now = today();
+  const diary = Store.diary();
+  const ok = (sp) => !spotHidden.has(sp.key);
+  const recent = diary.filter((w) => !w.watching && w.precision === 'DAY' && now - w.day >= 0 && now - w.day <= 14);
+  for (const w of recent) {
+    if (HEADLINE !== 'memorable' && w.scores.memorable == null && w.scores[HEADLINE] != null && now - w.day >= 2) {
+      const sp = { kind: 'memorable', key: `memorable:${w.id}`, w, days: now - w.day };
+      if (ok(sp)) return sp;
+    }
+  }
+  for (const w of recent) {
+    if (w.scores[HEADLINE] == null) {
+      const sp = { kind: 'rate', key: `rate:${w.id}`, w, days: now - w.day };
+      if (ok(sp)) return sp;
+    }
+  }
+  // On this day in an earlier year; else the same week (three days either side).
+  const { y, m, d } = ymd(now);
+  const earlier = diary.filter((w) => !w.watching && w.precision === 'DAY' && ymd(w.day).y < y);
+  let exact = true;
+  let mem = earlier.filter((w) => { const o = ymd(w.day); return o.m === m && o.d === d; });
+  if (!mem.length) {
+    exact = false;
+    mem = earlier.filter((w) => {
+      const o = ymd(w.day);
+      if (o.m === 2 && o.d === 29 && y % 4 !== 0) return false;
+      return Math.abs(epochDay(y, o.m, o.d) - now) <= 3;
+    });
+  }
+  mem.sort((a, b) => (b.memos.length > 0) - (a.memos.length > 0) || b.day - a.day);
+  for (const w of mem) {
+    const sp = { kind: 'memory', key: `memory:${w.id}:${now}`, w, exact };
+    if (ok(sp)) return sp;
+  }
+  const lines = [];
+  for (const t of Store.titleList()) for (const l of t.lines) lines.push([t, l]);
+  if (lines.length) {
+    lines.sort((a, b) => (a[1].id < b[1].id ? -1 : a[1].id > b[1].id ? 1 : 0));
+    const [t, l] = lines[((now % lines.length) + lines.length) % lines.length];
+    const sp = { kind: 'line', key: `line:${l.id}:${now}`, t, l };
+    if (ok(sp)) return sp;
+  }
+  return null;
+}
+
+function spotCard() {
+  const sp = pickSpot();
+  if (!sp) return '';
+  const t = sp.t || Store.title(sp.w.titleId);
+  if (!t) return '';
+  const glow = t.glow && t.glow.length ? `style="--glow:${argb(t.glow[0], 0.28)}"` : '';
+  const art = t.poster ? `<img class="fade ${fadeCls(t.poster)}" src="${esc(t.poster)}" alt="" referrerpolicy="no-referrer" ${ONLOAD}>` : '';
+  const shell = (body, href, close = false) => `<div class="hero-card" ${glow}>
+    <a class="hc-link" href="${href}" aria-label="${esc(t.name)}"></a>
+    <div class="hc-poster">${art}</div>
+    <div class="hc-body">${body}</div>
+    ${close ? `<button class="icon-btn hc-x" data-act="spot-hide" data-k="${esc(sp.key)}" aria-label="Hide this card">${I.x}</button>` : ''}
+  </div>`;
+  if (sp.kind === 'line') {
+    return shell(`<div class="hc-label">A line you kept</div><div class="hc-name one">${esc(t.name)}</div><p class="hc-quote">“${esc(sp.l.text.trim())}”</p>`, titleHref(t.id));
+  }
+  if (sp.kind === 'memory') {
+    const ago = yearsAgo(sp.w);
+    const label = sp.exact ? ago : `This week, ${ago.charAt(0).toLowerCase()}${ago.slice(1)}`;
+    return shell(`<div class="hc-label">${esc(label)}</div><div class="hc-name">${esc(t.name)}</div><div class="hc-meta"><span>${esc(heroDate(sp.w) || '')}</span>${pill(Store.headline(sp.w), 'solid')}</div>`, titleHref(t.id));
+  }
+  const ask = sp.kind === 'memorable' ? 'Still with you?' : 'No score yet';
+  const ago = sp.days === 0 ? 'Today' : sp.days === 1 ? 'Yesterday' : `${sp.days} days ago`;
+  return shell(`<div class="hc-label">${ask}</div><div class="hc-name">${esc(t.name)}</div><div class="hc-meta"><a class="btn primary small" href="#/log/edit/${enc(sp.w.id)}">Rate it</a><span>${ago}</span></div>`, titleHref(t.id), true);
+}
+
 function diaryPage() {
   const q = state.diaryQuery;
   const y = new Date().getFullYear();
@@ -264,6 +361,7 @@ function diaryPage() {
       <div class="seg" data-seg="diarySort">${[['date', 'Date'], ['rating', 'Rating']].map(([v, l]) => `<button class="${prefs.diarySort === v ? 'on' : ''}" data-act="pref" data-k="diarySort" data-v="${v}">${l}</button>`).join('')}</div>
       <div class="seg" data-seg="diaryView">${[['list', 'List'], ['gallery', 'Gallery']].map(([v, l]) => `<button class="${prefs.diaryView === v ? 'on' : ''}" data-act="pref" data-k="diaryView" data-v="${v}">${l}</button>`).join('')}</div>
     </div>
+    <div id="spot">${gallery || q ? '' : spotCard()}</div>
     <div id="list" class="${gallery ? 'is-gallery' : ''}">${diaryList(q)}</div>
   </div>`;
 }
@@ -324,7 +422,7 @@ function watchlistPage() {
   const count = prefs.wlKind === 'TV' ? nShows : nFilms;
   const newest = prefs.wlSort !== 'added-old';
   return `<div class="narrow">
-    <h1 class="page-title">Watchlist</h1><p class="subline">&nbsp;</p>
+    <div class="title-line"><h1 class="page-title">Watchlist</h1><a class="btn tonal small" href="#/tonight" data-act="tonight-open">${I.spark}Tonight</a></div><p class="subline">&nbsp;</p>
     <div class="tools">
       <label class="search">${I.search}<input id="q" type="search" placeholder="Search ${plural(count, kind1(prefs.wlKind), kindN(prefs.wlKind))}" value="${esc(state.wlQuery)}" autocomplete="off"><kbd>/</kbd></label>
       <button class="sortpill" data-act="flip-added" title="${newest ? 'Newest first' : 'Oldest first'}">Added <span class="arrow ${newest ? '' : 'up'}">${I.down}</span></button>
@@ -341,7 +439,9 @@ const kindN = (k) => (k === 'TV' ? 'shows' : 'films');
 
 function heroBlock(t, back = true) {
   const glow = t.glow && t.glow.length ? `background-color:${argb(t.glow[0], 0.9)};` : '';
-  const facts = [years(t), t.kind === 'TV' ? (t.seasons ? plural(t.seasons, 'season', 'seasons') : 'Show') : '', runtime(t.runtime), t.credit].filter(Boolean);
+  // Shows: "4 seasons · 50m episodes" (TVmaze's average episode), films their running time.
+  const facts = [years(t), t.kind === 'TV' ? (t.seasons ? plural(t.seasons, 'season', 'seasons') : 'Show') : '',
+    t.kind === 'TV' ? (t.runtime ? `${runtime(t.runtime)} episodes` : '') : runtime(t.runtime), t.credit].filter(Boolean);
   const critics = (t.scores || []).filter((s) => s.value).map((s) => `<span class="chip">${esc(s.source)}<b>${esc(s.value)}${s.source === 'Metacritic' ? '' : ''}</b></span>`);
   const genres = (t.genres || []).map((g) => `<span class="chip">${esc(g)}</span>`);
   return `${back ? `<a class="back" href="#/diary" data-act="back">${I.back}Back</a>` : ''}
@@ -372,22 +472,34 @@ function memoHtml(m, key) {
 }
 
 function watchCard(t, w) {
-  const tags = [part(w, t), w.episodes && w.watching ? w.episodes : '', w.watching ? (w.stoppedAt != null ? 'Stopped' : 'Watching') : '', w.backfill ? 'From memory' : ''].filter(Boolean);
-  const others = Object.entries(w.scores).filter(([k]) => k !== HEADLINE);
+  const tags = [w.watching && w.stoppedAt == null ? '' : part(w, t), w.watching ? (w.stoppedAt != null ? 'Stopped' : '') : '', w.backfill ? 'From memory' : ''].filter(Boolean);
+  // Lighter logging (0.93.16): the headline and Memorable only; older extra scores stay in the file, unshown.
+  const memorable = HEADLINE !== 'memorable' ? w.scores.memorable : undefined;
   const lines = t.lines.filter((l) => l.watchId === w.id);
   const p = w.watching ? progress(w) : null;
+  const shelf = w.watching && w.stoppedAt == null;
+  const days = w.precision === 'DAY' ? today() - w.day : -1;
+  const nudge = !w.watching && memorable == null && HEADLINE !== 'memorable' && days >= 2 && days <= 60;
+  const how = howLine(w);
+  const notes = notesOf(w);
   return `<div class="card">
     <div class="watch-head">
-      <div><div class="when">${esc(whenText(w, true))}</div>${tags.length || p ? `<div class="tags">${esc([...(p ? [`S${p.season}${p.episode != null ? ` · E${p.episode}` : ''}`] : []), ...tags].join(' · '))}</div>` : ''}</div>
-      <div class="end">${pill(w.scores[HEADLINE], 'big')}${w.watching ? '' : `<a class="btn tonal small" href="#/log/edit/${enc(w.id)}">Edit</a>`}</div>
+      <div><div class="when">${esc(shelf ? `Watching · ${progressLabel(p)}` : whenText(w, true))}</div>${tags.length || (p && !shelf) ? `<div class="tags">${esc([...(p && !shelf ? [progressLabel(p)] : []), ...tags].join(' · '))}</div>` : ''}</div>
+      <div class="end">${pill(w.scores[HEADLINE], 'big')}${w.watching ? '' : `<a class="btn tonal small" href="#/story/${enc(w.id)}">Story</a><a class="btn tonal small" href="#/log/edit/${enc(w.id)}">Edit</a>`}</div>
     </div>
-    ${others.length ? `<div class="scores">${others.map(([k, v]) => `<span>${esc(axisLabel(k))}<b>${scoreText(v)}</b></span>`).join('')}</div>` : ''}
+    ${memorable != null ? `<div class="scores"><span>Memorable<b>${scoreText(memorable)}</b></span></div>` : ''}
+    ${shelf ? `<div class="part progress-actions">
+      <button class="btn primary small" data-act="plus-one" data-id="${esc(w.id)}">${I.plus}1 episode</button>
+      <a class="btn tonal small" href="#/log/finish/${enc(w.id)}">Finished it</a>
+      <button class="btn text small" data-act="stop-watching" data-id="${esc(w.id)}">Stop watching</button>
+    </div>` : ''}
+    ${nudge ? `<div class="part"><a class="nudge" href="#/log/edit/${enc(w.id)}">How memorable was it? ›</a></div>` : ''}
     ${w.memos.length ? `<div class="part">${w.memos.map((m, i) => memoHtml(m, `${w.id}-${i}`)).join('')}</div>` : ''}
     ${w.thoughts ? `<div class="part"><div class="label">Thoughts</div><p class="words">${esc(w.thoughts)}</p></div>` : ''}
-    ${w.mood ? `<div class="part"><div class="label">State of mind</div><p>${esc(w.mood)}</p></div>` : ''}
     ${w.why ? `<div class="part"><div class="label">Why this score</div><p>${esc(w.why)}</p></div>` : ''}
     ${lines.length ? `<div class="part"><div class="label">Lines</div>${lines.map((l) => `<p class="quote">“${esc(l.text)}”</p>${l.who ? `<div class="who">— ${esc(l.who)}</div>` : ''}`).join('<div style="height:10px"></div>')}</div>` : ''}
-    ${w.line ? `<div class="part"><div class="label">On your story</div><p>${esc(w.line)}</p></div>` : ''}
+    ${notes || how ? `<div class="part details">${notes ? `<p>${esc(notes)}</p>` : ''}${how ? `<p>${esc(how)}</p>` : ''}</div>` : ''}
+    ${w.line ? `<div class="part"><div class="label">On your story</div><p><i>“${esc(w.line)}”</i></p></div>` : ''}
   </div>`;
 }
 
@@ -403,12 +515,354 @@ function titlePage(id) {
       ${loose.length ? `<div class="section"><div class="group-title">Lines</div><div class="group">${loose.map((l) => `<div class="card"><p class="quote">“${esc(l.text)}”</p>${l.who ? `<div class="who">— ${esc(l.who)}</div>` : ''}</div>`).join('')}</div></div>` : ''}
       ${!ws.length && !loose.length ? `<p class="quiet" style="padding:24px var(--inset)">${onList ? `On your watchlist since ${(() => { const d = new Date(t.watchlistAt); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; })()}.` : 'Not watched yet.'}</p>` : ''}
     </div>`;
-  const actions = `<a class="btn primary" href="#/log/new/${enc(t.id)}">${ws.length ? 'Log again' : 'Log it'}</a>
+  const watching = t.kind === 'TV' ? ws.find((w) => w.watching && w.stoppedAt == null) : null;
+  const actions = `${t.kind === 'TV' && !watching ? `<button class="btn tonal" data-act="start-watching" data-id="${esc(t.id)}">Start watching</button>` : ''}
+    <a class="btn primary" href="#/log/new/${enc(t.id)}">${ws.some((w) => !w.watching) ? 'Log again' : 'Log it'}</a>
+    ${ws.find((w) => !w.watching) ? `<a class="btn tonal" href="#/story/${enc(ws.find((w) => !w.watching).id)}">Story</a>` : ''}
     ${onList ? `<button class="btn tonal" data-act="pin" data-id="${esc(t.id)}">${t.pinnedAt != null ? 'Unpin' : 'Pin to top'}</button>
       <button class="btn text" data-act="unlist" data-id="${esc(t.id)}">Remove from watchlist</button>`
     : `<button class="btn tonal" data-act="list" data-id="${esc(t.id)}">Add to watchlist</button>`}`;
   return html.replace('<div class="actions" id="actions"></div>', `<div class="actions" id="actions">${actions}</div>`);
 }
+
+// ---------- the story card (StorySheet.kt) ----------
+
+const storyOpt = (() => {
+  const d = { template: 'POSTER', count: true, score: false, how: true, line: true };
+  try { return { ...d, ...JSON.parse(localStorage.getItem('rivedi.story') || '{}') }; } catch { return d; }
+})();
+const saveStoryOpt = () => localStorage.setItem('rivedi.story', JSON.stringify(storyOpt));
+let storyImg = { url: null, img: null };
+
+function storyPage(id) {
+  const w = Store.watch(id);
+  const t = w && Store.title(w.titleId);
+  if (!t) return '<div class="empty">This watch isn’t in your journal any more.</div>';
+  const score = Store.headline(w);
+  const how = howLine(w);
+  const chips = [
+    ['count', `${t.kind === 'TV' ? 'Show' : 'Film'} number`],
+    score != null && ['score', axisLabel(HEADLINE)],
+    how && ['how', 'How you watched'],
+    w.line.trim() && ['line', 'Your line'],
+  ].filter(Boolean);
+  const canShare = !!navigator.canShare;
+  return `<div class="narrow story-page">
+    <a class="back" href="${titleHref(t.id)}" data-act="back">${I.back}Back</a>
+    <h1 class="page-title">Share to your story</h1>
+    <div class="story-body">
+    <div class="story-wrap"><canvas id="story" width="1080" height="1920" aria-label="Story card for ${esc(t.name)}"></canvas></div>
+    <div class="story-tools">
+      <div class="seg" data-seg="storyTpl">${Story.TEMPLATES.map(([v, l]) => `<button class="${storyOpt.template === v ? 'on' : ''}" data-act="story-tpl" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="season-chips">${chips.map(([k, l]) => `<button class="${storyOpt[k] ? 'on' : ''}" data-act="story-opt" data-k="${k}" aria-pressed="${!!storyOpt[k]}">${esc(l)}</button>`).join('')}</div>
+      <div class="story-actions">
+        ${canShare ? `<button class="btn primary" data-act="story-share" data-id="${esc(w.id)}">Share</button>` : ''}
+        <button class="btn ${canShare ? 'tonal' : 'primary'}" data-act="story-save" data-id="${esc(w.id)}">Save image</button>
+      </div>
+      <p class="hint">Your review is never on the card, only your story line if you wrote one.</p>
+    </div>
+    </div>
+  </div>`;
+}
+
+function storyFacts(w, t) {
+  const p = placeOf(w);
+  const c = companyOf(w);
+  const { y } = ymd(w.day);
+  return {
+    name: t.name,
+    year: years(t),
+    credit: (t.credit || '').split(', ').filter(Boolean).slice(0, 2).join(' & '),
+    status: w.watching ? 'WATCHING' : isRewatch(w) ? 'REWATCHED' : 'WATCHED',
+    scope: t.kind === 'TV' ? part(w, t) : '',
+    number: storyOpt.count && w.precision !== 'UNKNOWN' ? yearNumber(w) : 0,
+    kind: t.kind === 'TV' ? 'Show' : 'Film',
+    date: w.precision === 'DAY' ? heroDate(w) : w.precision === 'YEAR' ? String(y) : '',
+    dateYear: y,
+    place: storyOpt.how ? p : null,
+    company: storyOpt.how ? c : null,
+    how: storyOpt.how ? Story.howLine(p, c) : '',
+    score: storyOpt.score && Store.headline(w) != null ? scoreText(Store.headline(w)) : null,
+    line: storyOpt.line ? w.line.trim() : '',
+    seed: Story.hash(t.id + w.id),
+  };
+}
+
+async function drawStory() {
+  const r = route();
+  const canvas = document.getElementById('story');
+  const w = Store.watch(r.a);
+  const t = w && Store.title(w.titleId);
+  if (!canvas || !t) return;
+  canvas.parentElement.classList.add('busy');
+  await Story.fonts();
+  if (storyImg.url !== t.poster) storyImg = { url: t.poster, img: await Story.loadPoster(t.poster) };
+  if (!canvas.isConnected) return;
+  Story.draw(canvas, storyOpt.template, storyFacts(w, t), storyImg.img);
+  canvas.parentElement.classList.remove('busy');
+}
+
+function storyBlob() {
+  const canvas = document.getElementById('story');
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+const storyName = (t) => `${t.name.replace(/[^A-Za-z0-9 _-]/g, '').trim() || 'Rivedi'}.png`;
+
+// ---------- Tonight (ExploreScreen.kt) ----------
+//
+// Your library as a stage: one poster in the spotlight, the rest turning away to either side like a revolver's
+// cylinder, endlessly round. Choose Unseen / Seen / Both, how long you have (films), films or shows, and moods.
+// Not remembered: it opens on unseen films every time, because finding something new is the main job.
+
+const GENRES = [
+  [/science.?fiction|sci.?fi|cyberpunk|space opera|dystopi|post.?apocalyptic|time.?travel/i, 'Sci-fi'],
+  [/action|superhero|martial arts|disaster/i, 'Action'], [/adventure|swashbuckl/i, 'Adventure'],
+  [/animat|anime|stop.?motion/i, 'Animation'], [/comedy|sitcom|satir|parody|spoof|mockumentary/i, 'Comedy'],
+  [/crime|gangster|heist|noir|detective|police|legal|courtroom|mafia/i, 'Crime'], [/documentar|docuseries/i, 'Documentary'],
+  [/drama|coming.?of.?age|melodrama|tragedy/i, 'Drama'], [/family|children/i, 'Family'], [/fantasy|fairy|sword and sorcery/i, 'Fantasy'],
+  [/histor|period|biograph|biopic|costume/i, 'History'], [/horror|slasher|zombie|vampire|monster/i, 'Horror'], [/music/i, 'Music'],
+  [/mystery|whodunit/i, 'Mystery'], [/romance|romantic|love/i, 'Romance'], [/sport|boxing|football|cricket|baseball|basketball|racing/i, 'Sport'],
+  [/thriller|suspense|psychological|spy|espionage|conspiracy/i, 'Thriller'], [/\bwar\b|military|anti.?war/i, 'War'], [/western/i, 'Western'],
+];
+/** Wikidata's fine genres folded into a short familiar list, in the title's own order (Genres.of). */
+const genresOf = (t) => [...new Set((t.genres || []).flatMap((g) => GENRES.filter(([re]) => re.test(g)).map(([, n]) => n)))];
+
+const TIMES = [['ANY', 'Any length'], ['UNDER_2H', 'Under 2h'], ['TWO_TO_3H', '2–3h'], ['OVER_3H', 'Over 3h']];
+const fitsTime = (time, m) => time === 'ANY' || (m != null && (time === 'UNDER_2H' ? m >= 1 && m < 120 : time === 'TWO_TO_3H' ? m >= 120 && m <= 180 : m > 180));
+
+/** Out yet? By the release date, else the year (Title.isOut). */
+function isOut(t) {
+  const r = t.released || '';
+  let d = null;
+  if (r.length >= 10) d = new Date(`${r.slice(0, 10)}T00:00:00`);
+  else if (r.length === 7) d = new Date(`${r}-01T00:00:00`);
+  else if (r.length === 4) d = new Date(`${r}-01-01T00:00:00`);
+  if (d && !Number.isNaN(d.getTime())) return d.getTime() <= Date.now();
+  return t.year == null || t.year <= new Date().getFullYear();
+}
+
+/** The episode after where you are (Shows.next). */
+function nextEpisode(t, p) {
+  if (p.episode == null) return p;
+  const n = t.seasonEpisodes?.[p.season - 1] > 0 ? t.seasonEpisodes[p.season - 1] : null;
+  const more = t.seasons != null ? p.season < t.seasons : true;
+  return n != null && p.episode >= n && more ? { season: p.season + 1, episode: 1 } : { season: p.season, episode: p.episode + 1 };
+}
+
+const tonight = { pool: 'UNSEEN', kind: 'MOVIE', time: 'ANY', genres: new Set(), at: 0, spinning: false };
+
+/** Everything on the watchlist or logged: seen once it has a finished watch; a show on the shelf is up next (library). */
+function library() {
+  const out = [];
+  for (const t of Store.titleList()) {
+    const ws = Store.watchesOf(t.id);
+    if (t.watchlistAt == null && !ws.length) continue;
+    const done = ws.filter((w) => !w.watching);
+    const on = t.kind === 'TV' ? ws.find((w) => w.watching && w.stoppedAt == null) : null;
+    const scored = done.find((w) => Store.headline(w) != null);
+    out.push({ t, seen: !on && done.length > 0, score: scored ? Store.headline(scored) : null, last: done[0] || null, next: on ? nextEpisode(t, progress(on)) : null });
+  }
+  const unseen = out.filter((f) => !f.seen).sort((a, b) => (b.t.pinnedAt ?? -1) - (a.t.pinnedAt ?? -1) || (b.t.watchlistAt ?? 0) - (a.t.watchlistAt ?? 0) || a.t.name.localeCompare(b.t.name));
+  const seen = out.filter((f) => f.seen).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.t.name.localeCompare(b.t.name));
+  return tonight.pool === 'UNSEEN' ? unseen : tonight.pool === 'SEEN' ? seen : [...seen, ...unseen];
+}
+
+/** Narrowed by kind, what's out, moods and time; with shows, what you're watching first (explore). */
+function explore(all, genres) {
+  const time = tonight.kind === 'TV' ? 'ANY' : tonight.time;
+  const out = all.filter((f) => f.t.kind === tonight.kind && (f.seen || f.next || isOut(f.t))
+    && (!genres.size || genresOf(f.t).some((g) => genres.has(g))) && (f.t.kind === 'TV' || fitsTime(time, f.t.runtime)));
+  return tonight.kind === 'TV' ? [...out.filter((f) => f.next), ...out.filter((f) => !f.next)] : out;
+}
+
+/** The mood tiles, biggest first, each fronted by your purest title for it, a different one where possible (moods). */
+function moods(side) {
+  const gs = new Map(side.map((f) => [f.t.id, genresOf(f.t)]));
+  const groups = new Map();
+  for (const f of side) for (const g of gs.get(f.t.id)) { if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f.t); }
+  const fits = (t, g) => gs.get(t.id)[0] === g || gs.get(t.id).length <= 2;
+  const cand = new Map([...groups].map(([g, ts]) => {
+    const ok = ts.filter((t) => t.poster && fits(t, g));
+    const pool = g === 'Animation' ? ok : (ok.filter((t) => !gs.get(t.id).includes('Animation')).length ? ok.filter((t) => !gs.get(t.id).includes('Animation')) : ok);
+    return [g, [...pool].sort((a, b) => (gs.get(a.id)[0] === g ? 0 : 1) - (gs.get(b.id)[0] === g ? 0 : 1) || gs.get(a.id).length - gs.get(b.id).length)];
+  }));
+  const used = new Set();
+  const covers = new Map();
+  [...cand].sort((a, b) => a[1].length - b[1].length || a[0].localeCompare(b[0])).forEach(([g, c]) => {
+    const pick = c.find((t) => !used.has(t.id)) || c[0] || null;
+    if (pick) used.add(pick.id);
+    covers.set(g, pick);
+  });
+  return [...groups].map(([g, ts]) => ({ genre: g, count: ts.length, cover: covers.get(g) }))
+    .sort((a, b) => b.count - a.count || a.genre.localeCompare(b.genre));
+}
+
+let stageList = [];
+
+function tonightPage() {
+  const all = library();
+  const anything = Store.titleList().some((t) => t.watchlistAt != null || Store.watchesOf(t.id).length);
+  const head = `<a class="back" href="#/watchlist" data-act="back">${I.back}Watchlist</a><h1 class="page-title">Tonight</h1>`;
+  if (!anything) {
+    return `<div class="narrow">${head}<div class="empty"><div class="serif">Nothing to choose from yet</div>What you add to your watchlist lands here, to pick from by mood and by how long you have.</div></div>`;
+  }
+  const side = explore(all, new Set());
+  const ms = moods(side);
+  // A mood you picked that no longer fits films-or-shows or the time drops out.
+  for (const g of [...tonight.genres]) if (!ms.some((m) => m.genre === g)) tonight.genres.delete(g);
+  stageList = explore(all, tonight.genres);
+  if (tonight.at >= stageList.length) tonight.at = 0;
+  const narrowing = tonight.kind !== 'MOVIE' || tonight.genres.size || tonight.time !== 'ANY' || tonight.pool !== 'UNSEEN';
+  const menu = (k, label, on, opts, cur) => `<label class="menuchip ${on ? 'on' : ''}"><span>${esc(label)}</span>${I.down}
+    <select data-tonight="${k}" aria-label="${esc(label)}">${opts.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  return `<div class="narrow tonight">
+    <div class="tonight-glow" id="tonight-glow"></div>
+    ${head}
+    <div class="choices">
+      ${menu('pool', { UNSEEN: 'Unseen', SEEN: 'Seen', BOTH: 'Both' }[tonight.pool], tonight.pool !== 'UNSEEN', [['UNSEEN', 'Unseen'], ['SEEN', 'Seen'], ['BOTH', 'Both']], tonight.pool)}
+      ${tonight.kind !== 'TV' ? menu('time', tonight.time === 'ANY' ? 'Time' : TIMES.find(([v]) => v === tonight.time)[1], tonight.time !== 'ANY', TIMES, tonight.time) : ''}
+      ${menu('kind', tonight.kind === 'TV' ? 'Shows' : 'Films', tonight.kind === 'TV', [['MOVIE', 'Films'], ['TV', 'Shows']], tonight.kind)}
+      ${narrowing ? '<button class="btn text small" data-act="tonight-reset">Reset</button>' : ''}
+    </div>
+    ${stageList.length ? `<div class="stage" id="stage" tabindex="0" aria-label="Tonight: use the arrow keys to turn">
+        <div class="cyl" id="cyl"></div>
+        <button class="icon-btn stage-nav prev" data-act="stage-step" data-d="-1" aria-label="Previous">${I.back}</button>
+        <button class="icon-btn stage-nav next" data-act="stage-step" data-d="1" aria-label="Next">${I.back}</button>
+      </div>
+      <div class="spot" id="spot-text"></div>
+      <div class="spot-actions" id="spot-actions"></div>`
+    : `<div class="empty">${tonight.pool === 'SEEN' ? 'Nothing you’ve seen fits these choices.' : 'Nothing on your watchlist fits these choices.'}</div>`}
+    ${ms.length ? `<div class="mood-head"><span>Mood</span>${tonight.genres.size ? '<button class="btn text small" data-act="mood-clear">Clear</button>' : ''}</div>
+      <div class="moods">${ms.map((m) => `<button class="mood ${tonight.genres.has(m.genre) ? 'on' : ''} ${tonight.genres.size && !tonight.genres.has(m.genre) ? 'dim' : ''}" data-act="mood" data-g="${esc(m.genre)}" aria-pressed="${tonight.genres.has(m.genre)}">
+        ${m.cover ? `<img src="${esc(m.cover.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="mood-plain"></span>'}
+        <span class="mood-label"><b>${esc(m.genre)}</b><span>${m.count}</span></span></button>`).join('')}</div>` : ''}
+  </div>`;
+}
+
+/** Lays the cylinder out around tonight.at: the spotlight in front, neighbours turned away and pulled in. */
+function placeStage(animate = true) {
+  const cyl = document.getElementById('cyl');
+  if (!cyl || !stageList.length) return;
+  const n = stageList.length;
+  const at = ((tonight.at % n) + n) % n;
+  const reach = Math.min(3, Math.floor((n - 1) / 2));
+  const want = new Map();
+  for (let o = -reach; o <= reach; o++) want.set(((at + o) % n + n) % n, o);
+  if (n === 2) { want.clear(); want.set(at, 0); want.set((at + 1) % 2, 1); }
+  // Keep the poster elements that stay, so they glide; add the new ones at the far edge.
+  const have = new Map([...cyl.children].map((el) => [Number(el.dataset.i), el]));
+  for (const [i, el] of have) if (!want.has(i)) el.remove();
+  for (const [i, o] of want) {
+    let el = have.get(i);
+    if (!el) {
+      const f = stageList[i];
+      el = document.createElement('a');
+      el.className = 'chamber';
+      el.dataset.i = String(i);
+      el.href = titleHref(f.t.id);
+      el.draggable = false;
+      el.innerHTML = posterBox(f.t, f.seen && f.score != null ? pill(f.score, 'solid') : '');
+      el.style.transition = 'none';
+      el.style.transform = chamber(o + Math.sign(o || 1));
+      el.style.opacity = '0';
+      cyl.appendChild(el);
+      void el.offsetWidth;
+    }
+    el.style.transition = animate && motionOK() ? '' : 'none';
+    el.style.transform = chamber(o);
+    el.style.opacity = String(Math.max(0, 1 - 0.45 * Math.min(Math.abs(o), 1.5) - (Math.abs(o) > 2 ? 0.3 : 0)));
+    el.style.zIndex = String(10 - Math.abs(o));
+    el.classList.toggle('front', o === 0);
+    el.tabIndex = o === 0 ? 0 : -1;
+  }
+  const f = stageList[at];
+  const t = f.t;
+  const len = t.kind === 'TV' ? [t.seasons ? plural(t.seasons, 'season', 'seasons') : '', t.runtime ? `${runtime(t.runtime)} episodes` : ''].filter(Boolean).join(' · ') : runtime(t.runtime);
+  const sub = f.next ? `Up next · S${f.next.season}${f.next.episode != null ? ` E${f.next.episode}` : ''}` : [years(t), len].filter(Boolean).join(' · ');
+  const last = f.last && f.last.precision !== 'UNKNOWN' ? `last watched ${f.last.precision === 'YEAR' ? ymd(f.last.day).y : `${MONTHS[ymd(f.last.day).m - 1]} ${ymd(f.last.day).y}`}` : '';
+  const seenLine = f.seen ? ['Seen', f.score != null ? scoreText(f.score) : '', last].filter(Boolean).join(' · ') : '';
+  document.getElementById('spot-text').innerHTML = `<div class="spot-name">${esc(t.name)}</div><div class="spot-sub">${esc(sub)}</div>${seenLine ? `<div class="spot-seen">${esc(seenLine)}</div>` : ''}`;
+  document.getElementById('spot-actions').innerHTML = `${f.seen ? `<a class="btn primary" href="#/log/new/${enc(t.id)}">${I.replay}Log a rewatch</a>` : ''}
+    <button class="btn tonal" data-act="shuffle" ${n > 1 ? '' : 'disabled'}>${I.shuffle}Shuffle</button>`;
+  const glow = document.getElementById('tonight-glow');
+  if (glow) glow.style.setProperty('--glow', t.glow && t.glow.length ? argb(t.glow[0], 0.32) : 'rgba(226,149,122,.12)');
+  document.querySelectorAll('.stage-nav').forEach((b) => { b.hidden = n < 2; });
+}
+const chamber = (o) => `translateX(${o * 62}%) translateZ(${-Math.abs(o) * 60}px) rotateY(${-o * 32}deg) scale(${1 - 0.2 * Math.min(Math.abs(o), 1.5)})`;
+
+function turn(d, animate = true) {
+  if (!stageList.length) return;
+  tonight.at = (((tonight.at + d) % stageList.length) + stageList.length) % stageList.length;
+  placeStage(animate);
+}
+
+/** Shuffle: a real spin, at least once round (a few chambers for a big set), slowing to land anywhere. */
+function spin() {
+  const n = stageList.length;
+  if (n < 2 || tonight.spinning) return;
+  if (n === 2) { turn(1); return; }
+  if (!motionOK()) { turn(1 + Math.floor(Math.random() * (n - 1)), false); return; }
+  const steps = Math.min(n, 12) + Math.floor(Math.random() * n);
+  tonight.spinning = true;
+  let k = 0;
+  const tick = () => {
+    if (!document.getElementById('cyl')) { tonight.spinning = false; return; }
+    turn(1);
+    k++;
+    if (k >= steps) { tonight.spinning = false; return; }
+    const p = k / steps;
+    setTimeout(tick, 45 + 260 * p * p * p);
+  };
+  tick();
+}
+
+// Drag or swipe the stage, and the wheel sideways, to turn it; arrow keys too.
+let drag = null;
+document.addEventListener('pointerdown', (ev) => {
+  const st = ev.target.closest('#stage');
+  if (!st || ev.target.closest('button')) return;
+  drag = { x: ev.clientX, moved: 0, id: ev.pointerId };
+});
+document.addEventListener('pointermove', (ev) => {
+  if (!drag || ev.pointerId !== drag.id) return;
+  const dx = ev.clientX - drag.x;
+  if (Math.abs(dx) > 70) { turn(dx < 0 ? 1 : -1); drag.x = ev.clientX; drag.moved++; }
+});
+document.addEventListener('pointerup', () => { if (drag) setTimeout(() => { drag = null; }, 0); });
+document.addEventListener('click', (ev) => {
+  const ch = ev.target.closest('#cyl .chamber');
+  if (!ch) return;
+  if (drag?.moved) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
+  if (!ch.classList.contains('front')) {
+    // A side poster comes round instead of opening.
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const n = stageList.length;
+    let d = Number(ch.dataset.i) - tonight.at;
+    if (d > n / 2) d -= n;
+    if (d < -n / 2) d += n;
+    turn(d);
+  }
+}, true);
+let wheelAcc = 0;
+document.addEventListener('wheel', (ev) => {
+  if (!ev.target.closest?.('#stage') || Math.abs(ev.deltaX) <= Math.abs(ev.deltaY)) return;
+  ev.preventDefault();
+  wheelAcc += ev.deltaX;
+  if (Math.abs(wheelAcc) > 60) { turn(wheelAcc > 0 ? 1 : -1); wheelAcc = 0; }
+}, { passive: false });
+document.addEventListener('keydown', (ev) => {
+  if (route().name !== 'tonight' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (ev.key === 'ArrowRight') { ev.preventDefault(); turn(1); }
+  if (ev.key === 'ArrowLeft') { ev.preventDefault(); turn(-1); }
+});
+document.addEventListener('change', (ev) => {
+  const k = ev.target.dataset?.tonight;
+  if (!k) return;
+  tonight[k] = ev.target.value;
+  tonight.at = 0;
+  render();
+});
 
 // ---------- search / add ----------
 
@@ -483,7 +937,6 @@ let form = null;
 
 function newForm(titleId, w) {
   const t = Store.title(titleId) || detailsCache.get(titleId);
-  const lines = (Store.title(titleId)?.lines || []).filter((l) => w && l.watchId === w.id).map((l) => ({ id: l.id, text: l.text, who: l.who }));
   const d = ymd(w ? w.day : today());
   return {
     titleId,
@@ -500,8 +953,12 @@ function newForm(titleId, w) {
     thoughts: w?.thoughts || '',
     mood: w?.mood || '',
     why: w?.why || '',
-    line: w?.line || '',
-    lines,
+    energy: w?.energy || '',
+    place: w ? placeOf(w) : null,
+    company: w ? companyOf(w) : null,
+    placeTouched: false,
+    companyTouched: false,
+    revealed: new Set(),
     memos: w?.memos || [],
     confirmDelete: false,
     finish: false,
@@ -536,20 +993,33 @@ function nearest(axis, value, selfId) {
   return out.join(' · ');
 }
 
+/** The score (LogScreen.ScoreRow): unrated, a bar to tap where it belongs; rated, a slider in halves and − / + by a tenth. */
 function rateField(axis, f) {
   const v = f.scores[axis];
   const set = v != null;
+  const label = axis === 'memorable' ? 'How memorable was it?' : axisLabel(axis);
   return `<div class="field" data-axis="${esc(axis)}">
-    <span class="lab">${esc(axisLabel(axis))}</span>
-    <div class="rate">
-      <button class="round" data-act="score-step" data-axis="${esc(axis)}" data-d="-1" aria-label="Lower">−</button>
-      <input type="range" min="10" max="100" step="1" value="${set ? v : 70}" class="${set ? '' : 'unset'}" data-score="${esc(axis)}" aria-label="${esc(axisLabel(axis))}">
-      <button class="round" data-act="score-step" data-axis="${esc(axis)}" data-d="1" aria-label="Higher">+</button>
-      <span class="num ${set ? '' : 'unset'}">${set ? scoreText(v) : 'Not rated'}</span>
-      ${set ? `<button class="btn text small" data-act="score-clear" data-axis="${esc(axis)}">Clear</button>` : ''}
+    <div class="rate-head"><span class="lab">${esc(label)}</span>${set ? `<span class="num">${scoreText(v)}</span>` : ''}</div>
+    ${set ? `<div class="rate">
+      <button class="round" data-act="score-step" data-axis="${esc(axis)}" data-d="-1" aria-label="A tenth less" ${v <= 10 ? 'disabled' : ''}>−</button>
+      <input type="range" min="10" max="100" step="5" value="${v}" data-score="${esc(axis)}" aria-label="${esc(label)}" aria-valuetext="${scoreText(v)}">
+      <button class="round" data-act="score-step" data-axis="${esc(axis)}" data-d="1" aria-label="A tenth more" ${v >= 100 ? 'disabled' : ''}>+</button>
     </div>
-    <div class="ladder">${set ? esc(nearest(axis, v, f.id)) : 'Drag to rate · − and + move a tenth'}</div>
+    <div class="ladder">${esc(nearest(axis, v, f.id))}</div>
+    <button class="btn text small clear" data-act="score-clear" data-axis="${esc(axis)}">Clear</button>`
+    : `<button class="tap-rate" data-act="score-tap" data-axis="${esc(axis)}" aria-label="Rate ${esc(label)}: click where it belongs, 1 on the left, 10 on the right"><span>1</span><b>Tap to rate</b><span>10</span></button>`}
   </div>`;
+}
+
+/** One optional choice from a few, as chips; the chosen one again clears it (LogScreen.OneTap). */
+function oneTap(label, k, options, value) {
+  return `<div class="onetap"><span class="lab">${esc(label)}</span><div class="season-chips">${options.map(([v, l]) => `<button class="${value === v ? 'on' : ''}" data-act="onetap" data-k="${k}" data-v="${esc(v)}" aria-pressed="${value === v}">${esc(l)}</button>`).join('')}</div></div>`;
+}
+
+/** Memorable is asked later: editing a dated watch two or more days on, or once it's been given. */
+function askMemorable(f) {
+  if (f.scores.memorable != null) return true;
+  return !!f.id && !f.finish && f.precision === 'DAY' && /^\d{4}-\d{2}-\d{2}$/.test(f.date) && today() - isoToDay(f.date) >= 2;
 }
 
 function logPage() {
@@ -557,7 +1027,11 @@ function logPage() {
   const t = Store.title(f.titleId) || detailsCache.get(f.titleId);
   if (!t) return '<div class="empty">This title isn’t in your journal.</div>';
   const maxSeason = Math.max(t.seasons || 0, ...f.seasons, f.kind === 'TV' && !t.seasons ? 5 : 0);
-  const axes = [HEADLINE, ...Object.keys(f.scores).filter((k) => k !== HEADLINE)];
+  // Lighter logging (0.93.16): the headline alone; Memorable only later. Old extra scores stay in the file, unshown.
+  const axes = [HEADLINE, ...(askMemorable(f) && HEADLINE !== 'memorable' ? ['memorable'] : [])];
+  const showWhy = f.why.trim() || f.revealed.has('why');
+  const showMood = f.mood.trim() || f.revealed.has('mood');
+  const chips = [!showWhy && ['why', 'Why this score'], !showMood && ['mood', 'State of mind']].filter(Boolean);
   return `<div class="narrow">
     <a class="back" href="#/diary" data-act="back">${I.back}Cancel</a>
     <h1 class="page-title">${f.id && !f.finish ? 'Edit' : 'Log'}</h1>
@@ -584,19 +1058,26 @@ function logPage() {
 
     <div class="group-title">If you like</div>
     <div class="fields">
-      <div class="field"><label for="f-thoughts">Thoughts</label><textarea id="f-thoughts" data-f="thoughts" rows="4" placeholder="What stayed with you">${esc(f.thoughts)}</textarea></div>
-      <div class="field"><label for="f-mood">State of mind</label><input id="f-mood" type="text" data-f="mood" value="${esc(f.mood)}" placeholder="How you were, going in"></div>
-      <div class="field"><span class="lab">Lines you kept</span>
-        ${f.lines.map((l, i) => `<div class="line-edit"><textarea data-line="${i}" data-k="text" rows="1" placeholder="The line">${esc(l.text)}</textarea><input class="who" type="text" data-line="${i}" data-k="who" value="${esc(l.who)}" placeholder="Who says it"><button class="icon-btn" data-act="line-del" data-i="${i}" aria-label="Remove line">${I.x}</button></div>`).join('')}
-        <button class="btn tonal small" data-act="line-add">${I.plus}Add a line</button>
+      <div class="field"><label for="f-thoughts">Thoughts</label><textarea id="f-thoughts" data-f="thoughts" rows="4" placeholder="What stayed with you">${esc(f.thoughts)}</textarea>
+        ${showWhy ? `<label for="f-why" style="margin-top:16px">Why this score</label><textarea id="f-why" class="plain" data-f="why" data-opt="why" rows="2" placeholder="What earned it, what held it back">${esc(f.why)}</textarea>` : ''}
+        ${showMood ? `<label for="f-mood" style="margin-top:16px">State of mind</label><input id="f-mood" type="text" data-f="mood" data-opt="mood" value="${esc(f.mood)}" placeholder="How you were, going in">` : ''}
+        ${chips.length ? `<div class="opt-chips">${chips.map(([k, l]) => `<button class="btn tonal small" data-act="reveal" data-k="${k}">${I.plus}${l}</button>`).join('')}</div>` : ''}
+        <div class="hint">Kept a line? Add it on your phone, in Rewind → Lines.</div>
       </div>
-      <div class="field"><label for="f-why">Why this score</label><textarea id="f-why" class="plain" data-f="why" rows="2">${esc(f.why)}</textarea></div>
-      <div class="field"><label for="f-line">A line for your story</label><input id="f-line" type="text" data-f="line" value="${esc(f.line)}" placeholder="Optional"><div class="hint">The only words that ever appear on the story card.</div></div>
+    </div>
+
+    <div class="group-title">How you watched</div>
+    <div class="fields">
+      <div class="field">
+        ${oneTap('Energy', 'energy', ENERGY.map((k) => [k, optLabel(k)]), f.energy || null)}
+        ${oneTap('Where', 'place', PLACES, f.place)}
+        ${oneTap('With', 'company', COMPANY.map(([k, l]) => [k, l]), f.company)}
+      </div>
     </div>
 
     <div class="savebar">
       ${f.confirmDelete ? `<div class="confirm grow"><span class="grow">Delete this watch${f.memos.length ? ' and its voice memos' : ''}?</span><button class="btn text small" data-act="del-no">Keep</button><button class="btn primary small" data-act="del-yes">Delete</button></div>`
-    : `${f.id && !f.finish ? '<button class="btn danger" data-act="del-ask">Delete</button>' : ''}<span class="grow"></span><a class="btn text" href="#/diary" data-act="back">Cancel</a><button class="btn primary" data-act="save">${f.id && !f.finish ? 'Save' : 'Log it'}</button>`}
+    : `${f.id && !f.finish ? '<button class="btn danger" data-act="del-ask">Delete</button>' : ''}<span class="grow"></span><a class="btn text" href="#/diary" data-act="back">Cancel</a><button class="btn primary" data-act="save">${f.id && !f.finish ? 'Save' : 'Save to diary'}</button>`}
     </div>
   </div>`;
 }
@@ -629,12 +1110,23 @@ function saveLog() {
     thoughts: f.thoughts.trim(),
     mood: f.mood.trim(),
     why: f.why.trim(),
-    line: f.line.trim(),
+    energy: f.energy || '',
     backfill: f.backfill,
   };
+  // Where / With: a new watch stores only what was picked; an edit stores what changed (clearing one an older
+  // watch read from its old setup stores "none", so that doesn't show through again).
+  const context = {};
+  if (f.place != null || f.placeTouched) context[WHERE] = f.place ?? NONE;
+  if (f.company != null || f.companyTouched) context[WITH] = f.company ?? NONE;
+  if (f.id) {
+    const was = Store.watch(f.id);
+    if (was && !f.placeTouched && placeOf(was) === f.place) delete context[WHERE];
+    if (was && !f.companyTouched && companyOf(was) === f.company) delete context[WITH];
+  }
+  if (Object.keys(context).length) edit.context = context;
   if (!f.id) edit.episodes = '';
   if (f.finish) edit.watching = false;
-  Store.saveWatch(edit, f.lines);
+  Store.saveWatch(edit);
   const id = f.titleId;
   form = null;
   toast(f.id && !f.finish ? 'Saved' : 'Logged');
@@ -677,6 +1169,8 @@ function render() {
       break;
     }
     case 'add': content = addPage(); title = 'Add · Rivedi'; break;
+    case 'story': content = storyPage(r.a); title = 'Story · Rivedi'; break;
+    case 'tonight': tab = 'watchlist'; content = tonightPage(); title = 'Tonight · Rivedi'; break;
     case 'new': content = newPage(r.a); break;
     case 'log': {
       if (r.a === 'new') {
@@ -712,6 +1206,8 @@ function render() {
   slideSegs();
   if (entering || state.animateNext) enter(document.querySelector('main'));
   state.animateNext = false;
+  if (r.name === 'story') drawStory();
+  if (r.name === 'tonight') placeStage(false);
   if (r.name === 'add') {
     const inp = document.getElementById('add-q');
     inp?.focus();
@@ -780,8 +1276,20 @@ document.fonts?.ready.then(() => { segAt.clear(); slideSegs(); });
 let peek = null;
 let lastPeekClosed = 0;
 
+/** Watched before? Films: any earlier watch. Shows: an earlier watch of the same season(s) (Store.isRewatch). */
+const coversSame = (a, b) => (a.whole && b.whole) || (a.whole ? b.seasons.length > 0 : b.whole ? a.seasons.length > 0 : a.seasons.some((s) => b.seasons.includes(s)));
 function isRewatch(w) {
-  return Store.watchesOf(w.titleId).some((o) => !o.watching && o.id !== w.id && (o.day < w.day || (o.day === w.day && o.createdAt < w.createdAt)));
+  const tv = Store.title(w.titleId)?.kind === 'TV';
+  return Store.watchesOf(w.titleId).some((o) => !o.watching && o.id !== w.id && (o.day < w.day || (o.day === w.day && o.createdAt < w.createdAt)) && (!tv || coversSame(o, w)));
+}
+/** Which film (or show) of its year this watch is, counting dated finished watches in order; 0 when it can't say. */
+function yearNumber(w) {
+  if (w.precision !== 'DAY' || w.watching) return 0;
+  const kind = Store.title(w.titleId)?.kind;
+  const y = ymd(w.day).y;
+  const list = Store.diary().filter((o) => o.precision === 'DAY' && !o.watching && Store.title(o.titleId)?.kind === kind && ymd(o.day).y === y)
+    .sort((a, b) => a.day - b.day || a.createdAt - b.createdAt);
+  return list.findIndex((o) => o.id === w.id) + 1;
 }
 function heroDate(w) {
   if (w.precision === 'DAY') { const { d, m, y } = ymd(w.day); return `${d} ${MONTHS[m - 1]} ${y}`; }
@@ -807,7 +1315,7 @@ function peekContent(key) {
       t, name: t.name + (p ? ` · ${p}` : ''), meta: peekMeta(t),
       yours: v == null && !date ? '' : `${pill(v)}${date ? `<span class="muted">${isRewatch(w) ? 'Rewatched' : 'Watched'} ${esc(date)}</span>` : ''}`,
       actions: [
-        { label: 'Open', icon: I.open, run: () => go(titleHref(t.id)) },
+        { label: 'Story', icon: I.open, run: () => go(`#/story/${enc(w.id)}`) },
         { label: 'Edit', icon: I.edit, run: () => go(`#/log/edit/${enc(w.id)}`) },
         { label: 'Log again', icon: I.replay, run: () => go(`#/log/new/${enc(t.id)}`) },
       ],
@@ -907,7 +1415,10 @@ function openPeek(el, key, { sticky = false } = {}) {
   lift.addEventListener('click', (ev) => {
     // A long-press on a touch screen ends with a click on the poster that just lifted: not an open.
     if (Date.now() - openedAt < 450) { ev.preventDefault(); return; }
+    // Tap the poster for its page (0.93.11).
+    ev.preventDefault();
     closePeek(true);
+    go(titleHref(c.t.id));
   });
   layer.querySelector('.peek-back').addEventListener('click', () => closePeek());
   layer.addEventListener('contextmenu', (ev) => { ev.preventDefault(); closePeek(); });
@@ -990,6 +1501,8 @@ function renderList() {
   const box = document.getElementById('list');
   if (!box) return;
   box.innerHTML = r.name === 'watchlist' ? wlList(state.wlQuery) : diaryList(state.diaryQuery);
+  const spot = document.getElementById('spot');
+  if (spot) spot.innerHTML = state.diaryQuery || prefs.diaryView === 'gallery' ? '' : spotCard();
 }
 
 function onScroll() {
@@ -1090,6 +1603,89 @@ const actions = {
     Store.setWatchlist(id, false);
     toast(`Removed ${t.name}`, { label: 'Undo', run: () => Store.restoreWatchlist(id, watchlistAt, pinnedAt) });
   },
+  'start-watching'(el) {
+    const id = Store.startWatching(el.dataset.id);
+    const w = id && Store.watch(id);
+    if (w) toast(`Watching · ${progressLabel(progress(w))}`);
+  },
+  'plus-one'(el) {
+    const r = Store.plusOne(el.dataset.id);
+    if (r) toast(`At ${progressLabel(r)}`, { label: 'Undo', run: () => Store.editWatch(el.dataset.id, r.undo) });
+  },
+  'stop-watching'(el) {
+    const w = Store.watch(el.dataset.id);
+    const t = w && Store.title(w.titleId);
+    if (!t) return;
+    Store.editWatch(w.id, { stoppedAt: Date.now() });
+    toast(`Stopped watching ${t.name}`, { label: 'Undo', run: () => Store.editWatch(w.id, { stoppedAt: null }) });
+  },
+  'story-tpl'(el) {
+    storyOpt.template = el.dataset.v;
+    saveStoryOpt();
+    el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
+    slideSegs();
+    drawStory();
+  },
+  'story-opt'(el) {
+    const k = el.dataset.k;
+    storyOpt[k] = !storyOpt[k];
+    saveStoryOpt();
+    el.classList.toggle('on', storyOpt[k]);
+    el.setAttribute('aria-pressed', String(storyOpt[k]));
+    drawStory();
+  },
+  async 'story-save'(el) {
+    const t = Store.title(Store.watch(el.dataset.id)?.titleId);
+    const blob = await storyBlob().catch(() => null);
+    if (!blob || !t) { toast('Couldn’t make the image'); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = storyName(t);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  },
+  async 'story-share'(el) {
+    const t = Store.title(Store.watch(el.dataset.id)?.titleId);
+    const blob = await storyBlob().catch(() => null);
+    if (!blob || !t) { toast('Couldn’t make the image'); return; }
+    const file = new File([blob], storyName(t), { type: 'image/png' });
+    if (!navigator.canShare?.({ files: [file] })) { actions['story-save'](el); return; }
+    try { await navigator.share({ files: [file] }); } catch (e) { if (e?.name !== 'AbortError') toast('Couldn’t share it; try Save image'); }
+  },
+  'tonight-open'() {
+    // Every time it opens: unseen films, from the first.
+    Object.assign(tonight, { pool: 'UNSEEN', kind: 'MOVIE', at: 0 });
+    go('#/tonight');
+  },
+  'tonight-reset'() {
+    Object.assign(tonight, { pool: 'UNSEEN', kind: 'MOVIE', time: 'ANY', at: 0 });
+    tonight.genres.clear();
+    render();
+  },
+  'stage-step'(el) { turn(Number(el.dataset.d)); },
+  shuffle() { spin(); },
+  mood(el) {
+    const g = el.dataset.g;
+    if (tonight.genres.has(g)) tonight.genres.delete(g); else tonight.genres.add(g);
+    tonight.at = 0;
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+  },
+  'mood-clear'() {
+    tonight.genres.clear();
+    tonight.at = 0;
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+  },
+  'spot-hide'(el) {
+    const k = el.dataset.k;
+    spotHidden.add(k);
+    saveSpotHidden();
+    render();
+    toast('Card hidden', { label: 'Undo', run: () => { spotHidden.delete(k); saveSpotHidden(); render(); } });
+  },
   'flip-added'() {
     prefs.wlSort = prefs.wlSort === 'added-old' ? 'added' : 'added-old';
     savePrefs();
@@ -1137,15 +1733,30 @@ const actions = {
     delete form.scores[el.dataset.axis];
     render();
   },
-  'line-add'() {
-    form.lines.push({ id: crypto.randomUUID(), text: '', who: '' });
+  'score-tap'(el, ev) {
+    // Where you click along the bar: left is 1, right is 10, snapped to halves.
+    const r = el.getBoundingClientRect();
+    const x = ev.detail === 0 ? 0.65 : Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+    form.scores[el.dataset.axis] = 10 + Math.round((x * 90) / 5) * 5;
     render();
-    const all = document.querySelectorAll('[data-line][data-k=text]');
-    all[all.length - 1]?.focus();
+    document.querySelector(`[data-score="${CSS.escape(el.dataset.axis)}"]`)?.focus();
   },
-  'line-del'(el) {
-    form.lines.splice(Number(el.dataset.i), 1);
+  onetap(el) {
+    const k = el.dataset.k;
+    const v = el.dataset.v;
+    form[k] = form[k] === v ? (k === 'energy' ? '' : null) : v;
+    if (k === 'place') form.placeTouched = true;
+    if (k === 'company') form.companyTouched = true;
+    el.parentElement.querySelectorAll('button').forEach((b) => {
+      const on = b.dataset.v === form[k];
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  },
+  reveal(el) {
+    form.revealed.add(el.dataset.k);
     render();
+    document.querySelector(`[data-opt="${el.dataset.k}"]`)?.focus();
   },
   'del-ask'() { form.confirmDelete = true; render(); },
   'del-no'() { form.confirmDelete = false; render(); },
@@ -1161,16 +1772,18 @@ const actions = {
 
 function updateRate(axis) {
   const box = document.querySelector(`.field[data-axis="${CSS.escape(axis)}"]`);
-  if (!box) return render();
-  const had = box.querySelector('.num.unset');
-  if (had) return render(); // first rating: the row gains its Clear button
   const v = form.scores[axis];
+  if (!box || !box.querySelector('input[type=range]') || v == null) return render();
   const num = box.querySelector('.num');
   num.textContent = scoreText(v);
   num.classList.remove('bump');
   void num.offsetWidth;
   num.classList.add('bump');
-  box.querySelector('input[type=range]').value = v;
+  const range = box.querySelector('input[type=range]');
+  range.value = v;
+  range.setAttribute('aria-valuetext', scoreText(v));
+  box.querySelector('[data-d="-1"]').disabled = v <= 10;
+  box.querySelector('[data-d="1"]').disabled = v >= 100;
   box.querySelector('.ladder').textContent = nearest(axis, v, form.id);
 }
 
@@ -1212,16 +1825,9 @@ document.addEventListener('input', (ev) => {
     if (el.tagName === 'TEXTAREA') autosize(el);
     return;
   }
-  if (el.dataset.line != null) {
-    form.lines[Number(el.dataset.line)][el.dataset.k] = el.value;
-    if (el.tagName === 'TEXTAREA') autosize(el);
-    return;
-  }
   if (el.dataset.score) {
-    const a = el.dataset.score;
-    const wasUnset = form.scores[a] == null;
-    form.scores[a] = Number(el.value);
-    if (wasUnset) { render(); document.querySelector(`[data-score="${CSS.escape(a)}"]`)?.focus(); } else updateRate(a);
+    form.scores[el.dataset.score] = Number(el.value);
+    updateRate(el.dataset.score);
   }
 });
 document.addEventListener('change', (ev) => {

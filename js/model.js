@@ -171,6 +171,10 @@ export function readWatch(o) {
     scores: readScores(o),
     scoredAt: o.scoredAt && typeof o.scoredAt === 'object' ? Object.fromEntries(Object.entries(o.scoredAt).map(([k, v]) => [k, Number(v)])) : {},
     mood: str(o, 'mood'),
+    energy: optKey(str(o, 'energy')),
+    wanted: str(o, 'wanted'),
+    context: o.context && typeof o.context === 'object' && !Array.isArray(o.context)
+      ? Object.fromEntries(Object.entries(o.context).filter(([, v]) => v != null).map(([k, v]) => [k, optKey(String(v))])) : {},
     thoughts: str(o, 'thoughts'),
     why: str(o, 'why'),
     line: str(o, 'line'),
@@ -259,7 +263,7 @@ export function newWatchJson(w) {
   Object.assign(o, { isBackfill: !!w.backfill, scaleVersion: SCALE_VERSION, v: FORMAT });
   setOpt(o, 'listedAt', w.listedAt ?? null);
   Object.assign(o, {
-    context: {}, wanted: '', energy: '', effort: '', bestWith: '',
+    context: { ...(w.context || {}) }, wanted: '', energy: w.energy || '', effort: '', bestWith: '',
     mood: w.mood || '', thoughts: w.thoughts || '', why: w.why || '', line: w.line || '',
     memos: [], createdAt: w.createdAt, updatedAt: w.updatedAt, deleted: false,
   });
@@ -271,11 +275,13 @@ export function patchWatch(raw, w) {
   const o = structuredClone(raw);
   const set = {
     day: w.day, precision: w.precision, seasons: w.seasons, whole: w.whole,
-    mood: w.mood, thoughts: w.thoughts, why: w.why, line: w.line,
+    mood: w.mood, thoughts: w.thoughts, why: w.why, line: w.line, energy: w.energy,
     isBackfill: w.backfill, scoredAt: w.scoredAt, updatedAt: w.updatedAt, watching: w.watching,
   };
   for (const [k, v] of Object.entries(set)) if (v !== undefined) o[k] = v;
   if (w.scores) Object.assign(o, scoresJson(w.scores));
+  // How you watched: only the keys the log sets; an older watch's detailed setup stays as it is.
+  if (w.context) o.context = { ...(o.context && typeof o.context === 'object' ? o.context : {}), ...w.context };
   if (w.listedAt !== undefined) setOpt(o, 'listedAt', w.listedAt);
   o.v = FORMAT;
   return o;
@@ -310,6 +316,70 @@ export function stamp(before, scores, now) {
     if (t !== undefined && t !== null) out[k] = t;
   }
   return out;
+}
+
+// ---------- how you watched (Model.kt: Opts, HowWatched, 0.93.16–17) ----------
+
+const OPT_LABELS = {
+  '4k_oled_tv': '4K OLED TV', laptop: 'Laptop', phone: 'Phone', projector: 'Projector', cinema: 'Cinema', imax: 'IMAX',
+  tv_speakers: 'TV speakers', speaker: 'Speaker', soundbar: 'Soundbar', surround: 'Surround', headphones: 'Headphones',
+  earbuds: 'Earbuds', laptop_speakers: 'Laptop speakers', dark: 'Dark', dim_warm: 'Dim, warm', lights_on: 'Lights on',
+  alone: 'Alone', partner: 'Partner', friends: 'Friends', family: 'Family', crowd: 'A crowd',
+  uninterrupted: 'Uninterrupted', few_interruptions: 'A few interruptions', people_around: 'People coming and going',
+  half_watching: 'Half-watching', my_room: 'My room', friends_room: 'Friend’s room', living_room: 'Living room',
+  travelling: 'Travelling', something_easy: 'Something easy', to_think: 'To think', blown_away: 'To be blown away',
+  with_people: 'To watch with people', comfort_rewatch: 'A comfort rewatch', fresh: 'Fresh', tired: 'Tired',
+  distracted: 'Distracted', easy_watch: 'Easy watch', needs_attention: 'Needs attention', demanding: 'Demanding, worth it',
+  one_person: 'One person', a_group: 'A group', a_cinema: 'A cinema',
+};
+const OPT_KEYS = Object.fromEntries(Object.entries(OPT_LABELS).map(([k, v]) => [v.toLowerCase(), k]));
+/** Opts.key: a stored label from an old file reads as its key; a key stays a key. */
+function optKey(v) {
+  if (!v || OPT_LABELS[v]) return v;
+  return OPT_KEYS[v.toLowerCase()] || v;
+}
+export const optLabel = (k) => OPT_LABELS[k] || k;
+
+export const ENERGY = ['fresh', 'tired', 'distracted'];
+export const PLACES = [['cinema', 'Cinema'], ['home', 'Home'], ['on_the_go', 'On the go']];
+export const COMPANY = [['alone', 'Alone', 'Alone'], ['someone', 'Someone', 'With someone'], ['group', 'Group', 'With a group']];
+export const WHERE = 'where';
+export const WITH = 'with';
+/** Stored when a choice is cleared on an older watch, so its old detail doesn't show through again. */
+export const NONE = 'none';
+
+/** Where: the new choice if made, else read from the old detailed setup (HowWatched.place). */
+export function placeOf(w) {
+  const c = w.context || {};
+  if (c[WHERE] != null) return PLACES.some(([k]) => k === c[WHERE]) ? c[WHERE] : null;
+  if (c.screen === 'cinema' || c.screen === 'imax' || c.place === 'cinema') return 'cinema';
+  if (c.screen === 'phone' || c.place === 'travelling') return 'on_the_go';
+  if (c.screen != null || ['my_room', 'friends_room', 'living_room'].includes(c.place)) return 'home';
+  return null;
+}
+/** With: the new choice if made, else the old company (HowWatched.company). */
+export function companyOf(w) {
+  const c = w.context || {};
+  if (c[WITH] != null) return COMPANY.some(([k]) => k === c[WITH]) ? c[WITH] : null;
+  if (c.company === 'alone') return 'alone';
+  if (c.company === 'partner') return 'someone';
+  if (['friends', 'family', 'crowd'].includes(c.company)) return 'group';
+  return null;
+}
+/** "Cinema · With someone", or '' (HowWatched.line). */
+export function howLine(w) {
+  const p = PLACES.find(([k]) => k === placeOf(w));
+  const c = COMPANY.find(([k]) => k === companyOf(w));
+  return [p?.[1], c?.[2]].filter(Boolean).join(' · ');
+}
+/** An entry's own notes: energy going in, state of mind, a typed "wanted" (TitleScreen.oldNotes). */
+const WANTED = ['something_easy', 'to_think', 'blown_away', 'with_people', 'comfort_rewatch'];
+export function notesOf(w) {
+  return [
+    w.energy ? `Going in ${optLabel(w.energy).toLowerCase()}` : '',
+    (w.mood || '').trim(),
+    w.wanted && w.wanted.trim() && !WANTED.includes(optKey(w.wanted.trim())) ? `Wanted ${w.wanted.trim()}` : '',
+  ].filter(Boolean).join(' · ');
 }
 
 // ---------- display helpers ----------

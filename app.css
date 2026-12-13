@@ -244,6 +244,23 @@ a.row:hover { background: color-mix(in srgb, var(--card) 92%, var(--text)); }
 .rate input[type=range].unset { opacity: .35; }
 .round { width: 36px; height: 36px; border-radius: 50%; background: var(--high); display: inline-flex; align-items: center; justify-content: center; font-size: 20px; flex: none; }
 .ladder { font-size: 13px; color: var(--quiet); margin-top: 8px; min-height: 18px; }
+.rate-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.rate-head .lab { margin-bottom: 8px; }
+.rate-head .num { font-family: var(--serif); font-size: 34px; line-height: 1; color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.rate-head .num.bump { animation: bump .22s ease; }
+.round:disabled { opacity: .35; cursor: default; }
+.field .clear { margin: 6px 0 0 -10px; }
+.tap-rate { display: flex; align-items: center; width: 100%; height: 44px; padding: 0 18px; border-radius: 22px; background: var(--high); color: var(--quiet); font-size: 13px; cursor: pointer; }
+.tap-rate b { flex: 1; text-align: center; color: var(--accent-text); font-weight: 600; font-size: 14px; }
+.tap-rate:hover { background: var(--highest); }
+.onetap + .onetap { margin-top: 16px; }
+.onetap .season-chips { margin-top: 0; }
+.opt-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.card .details p { color: var(--quiet); font-size: 14px; }
+.card .details p + p { margin-top: 6px; }
+.card .nudge { color: var(--quiet); font-size: 14px; font-weight: 600; }
+.card .nudge:hover { color: var(--text); }
+.progress-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 .line-edit { display: grid; grid-template-columns: 1fr 180px 36px; gap: 8px; align-items: start; margin-bottom: 8px; }
 .line-edit textarea { min-height: 48px !important; font-style: italic; }
@@ -391,3 +408,95 @@ html.theming .search, html.theming .menu { transition: background-color .35s eas
 .pk-btn svg { width: 20px; height: 20px; }
 .pk-btn.primary { background: var(--primary); color: var(--on-primary); }
 .pk-btn.destructive { color: var(--coral); }
+
+/* The Diary's card slot (Spotlight.HeroCard): one height for every kind, the poster's glow from the left. */
+.hero-card { position: relative; display: flex; align-items: center; gap: 18px; height: 152px; padding: 16px 8px 16px 16px; margin: 4px 0 20px;
+  border-radius: var(--radius-big); background: linear-gradient(90deg, var(--glow, transparent), transparent 70%), var(--card); overflow: hidden; }
+.hero-card .hc-link { position: absolute; inset: 0; border-radius: inherit; z-index: 0; }
+.hero-card .hc-link:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.hero-card .hc-poster { width: 80px; height: 120px; flex: none; border-radius: 12px; overflow: hidden; background: var(--high); box-shadow: 0 6px 16px rgba(0,0,0,.35); pointer-events: none; }
+.hero-card .hc-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hero-card .hc-body { flex: 1; min-width: 0; pointer-events: none; }
+.hero-card .hc-body a, .hero-card .hc-body button { pointer-events: auto; position: relative; z-index: 1; }
+.hero-card .hc-label { font-size: 14px; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-card .hc-name { font-family: var(--serif); font-size: 24px; line-height: 1.2; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hero-card .hc-name.one { -webkit-line-clamp: 1; }
+.hero-card .hc-meta { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--quiet); font-size: 14px; }
+.hero-card .hc-quote { margin: 4px 0 0; font-family: var(--serif); font-style: italic; font-size: 16px; line-height: 1.3; opacity: .86;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.hero-card .hc-x { align-self: flex-start; position: relative; z-index: 1; color: var(--quiet); }
+
+/* Narrow screens: the log's choices fit the card instead of running off its edge. */
+@media (max-width: 480px) {
+  .field .seg[data-seg=precision] { display: flex; width: 100%; }
+  .field .seg[data-seg=precision] button { flex: 1 1 auto; padding: 0 8px; font-size: 13.5px; }
+  .field label.toggle .quiet { display: none; }
+}
+
+/* The story card page. */
+.story-page .story-wrap { position: relative; width: min(100%, 300px); aspect-ratio: 9 / 16; margin: 8px auto 0; border-radius: 20px; overflow: hidden; background: var(--highest); }
+.story-page canvas { display: block; width: 100%; height: 100%; transition: opacity .2s; }
+.story-page .story-wrap.busy canvas { opacity: .5; }
+.story-page .story-tools { display: flex; flex-direction: column; align-items: center; gap: 14px; margin: 22px 0 40px; }
+.story-page .story-tools .season-chips { justify-content: center; margin: 0; }
+.story-page .story-actions { display: flex; gap: 10px; }
+.story-page .hint { color: var(--quiet); font-size: 13px; margin: 0; text-align: center; }
+@media (min-width: 900px) {
+  .story-page .story-body { display: flex; align-items: center; gap: 48px; }
+  .story-page .story-wrap { width: 320px; margin: 8px 0 0; flex: none; }
+  .story-page .story-tools { align-items: flex-start; flex: 1; }
+  .story-page .story-tools .season-chips { justify-content: flex-start; }
+  .story-page .hint { text-align: left; }
+}
+
+/* Tonight (ExploreScreen.kt): the stage, its choices and the mood tiles. */
+.title-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.title-line .btn svg { width: 16px; height: 16px; }
+.tonight { position: relative; }
+.tonight > *:not(.tonight-glow) { position: relative; }
+.tonight-glow { position: absolute; left: 50%; top: 40px; width: min(1100px, 140vw); height: 760px; transform: translateX(-50%); pointer-events: none;
+  background: radial-gradient(closest-side, var(--glow, transparent), transparent); transition: background .5s; z-index: 0; }
+.choices { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
+.menuchip { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 10px 0 14px; border-radius: 10px;
+  border: 1px solid var(--line); color: var(--text); font-size: 14px; cursor: pointer; }
+.menuchip.on { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+.menuchip svg { width: 15px; height: 15px; opacity: .7; }
+.menuchip select { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 16px; }
+.menuchip:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.stage { position: relative; height: 440px; perspective: 1400px; margin-top: 8px; touch-action: pan-y; user-select: none; outline: none; }
+.stage .cyl { position: absolute; inset: 0; transform-style: preserve-3d; }
+.stage .chamber { position: absolute; left: 50%; top: 10px; width: 280px; margin-left: -140px; border-radius: 20px; overflow: hidden;
+  transition: transform .42s cubic-bezier(.2, .8, .2, 1), opacity .42s; box-shadow: 0 18px 40px rgba(0,0,0,.45); -webkit-user-drag: none; }
+.stage .chamber .poster { border-radius: 20px; }
+.stage .chamber .pill.solid { position: absolute; top: 10px; right: 10px; }
+.stage .chamber.front:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.stage .stage-nav { position: absolute; top: 50%; margin-top: -20px; z-index: 20; background: color-mix(in srgb, var(--page) 70%, transparent); }
+.stage .stage-nav.prev { left: 0; }
+.stage .stage-nav.next { right: 0; }
+.stage .stage-nav.next svg { transform: rotate(180deg); }
+.spot { text-align: center; margin-top: 8px; min-height: 76px; }
+.spot .spot-name { font-family: var(--serif); font-size: 28px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spot .spot-sub { color: var(--quiet); font-size: 14px; margin-top: 2px; }
+.spot .spot-seen { color: var(--quiet); font-size: 13px; font-weight: 600; margin-top: 4px; }
+.spot-actions { display: flex; justify-content: center; gap: 10px; margin-top: 14px; }
+.spot-actions .btn svg { width: 18px; height: 18px; }
+.mood-head { display: flex; align-items: center; justify-content: space-between; margin: 34px 0 10px; padding-left: var(--inset); min-height: 32px; }
+.mood-head > span { font-weight: 600; font-size: 14px; }
+.moods { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; }
+.mood { position: relative; flex: none; width: 120px; height: 150px; border-radius: 16px; overflow: hidden; background: var(--high); text-align: left;
+  transition: opacity .25s, transform .12s, box-shadow .2s; }
+.mood img, .mood .mood-plain { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mood::after { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent 35%, rgba(0,0,0,.82)); }
+.mood .mood-label { position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 1; display: flex; justify-content: space-between; align-items: baseline; color: #EEE7DC; }
+.mood .mood-label b { font-weight: 600; font-size: 15px; }
+.mood .mood-label span { font-size: 12px; opacity: .75; }
+.mood.on { box-shadow: 0 0 0 3px var(--primary) inset; }
+.mood.on::before { content: ''; position: absolute; inset: 0; border: 3px solid var(--primary); border-radius: 16px; z-index: 2; }
+.mood.dim { opacity: .45; }
+@media (max-width: 720px) {
+  .stage { height: 360px; }
+  .stage .chamber { width: 220px; margin-left: -110px; }
+  .stage .stage-nav { display: none; }
+}
+.choices { margin-top: 12px; }
+@media (max-width: 720px) { .tonight { overflow-x: clip; } .tonight-glow { width: 100%; } }
