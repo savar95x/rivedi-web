@@ -2,6 +2,7 @@ import * as Store from './store.js?v=5';
 import * as Drive from './drive.js?v=5';
 import * as Wiki from './wiki.js?v=5';
 import { CLIENT_ID } from './config.js?v=5';
+import * as Story from './story.js?v=5';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
   ENERGY, PLACES, COMPANY, WHERE, WITH, NONE, placeOf, companyOf, howLine, notesOf, optLabel,
@@ -482,7 +483,7 @@ function watchCard(t, w) {
   return `<div class="card">
     <div class="watch-head">
       <div><div class="when">${esc(shelf ? `Watching · ${progressLabel(p)}` : whenText(w, true))}</div>${tags.length || (p && !shelf) ? `<div class="tags">${esc([...(p && !shelf ? [progressLabel(p)] : []), ...tags].join(' · '))}</div>` : ''}</div>
-      <div class="end">${pill(w.scores[HEADLINE], 'big')}${w.watching ? '' : `<a class="btn tonal small" href="#/log/edit/${enc(w.id)}">Edit</a>`}</div>
+      <div class="end">${pill(w.scores[HEADLINE], 'big')}${w.watching ? '' : `<a class="btn tonal small" href="#/story/${enc(w.id)}">Story</a><a class="btn tonal small" href="#/log/edit/${enc(w.id)}">Edit</a>`}</div>
     </div>
     ${memorable != null ? `<div class="scores"><span>Memorable<b>${scoreText(memorable)}</b></span></div>` : ''}
     ${shelf ? `<div class="part progress-actions">
@@ -515,11 +516,95 @@ function titlePage(id) {
   const watching = t.kind === 'TV' ? ws.find((w) => w.watching && w.stoppedAt == null) : null;
   const actions = `${t.kind === 'TV' && !watching ? `<button class="btn tonal" data-act="start-watching" data-id="${esc(t.id)}">Start watching</button>` : ''}
     <a class="btn primary" href="#/log/new/${enc(t.id)}">${ws.some((w) => !w.watching) ? 'Log again' : 'Log it'}</a>
+    ${ws.find((w) => !w.watching) ? `<a class="btn tonal" href="#/story/${enc(ws.find((w) => !w.watching).id)}">Story</a>` : ''}
     ${onList ? `<button class="btn tonal" data-act="pin" data-id="${esc(t.id)}">${t.pinnedAt != null ? 'Unpin' : 'Pin to top'}</button>
       <button class="btn text" data-act="unlist" data-id="${esc(t.id)}">Remove from watchlist</button>`
     : `<button class="btn tonal" data-act="list" data-id="${esc(t.id)}">Add to watchlist</button>`}`;
   return html.replace('<div class="actions" id="actions"></div>', `<div class="actions" id="actions">${actions}</div>`);
 }
+
+// ---------- the story card (StorySheet.kt) ----------
+
+const storyOpt = (() => {
+  const d = { template: 'POSTER', count: true, score: false, how: true, line: true };
+  try { return { ...d, ...JSON.parse(localStorage.getItem('rivedi.story') || '{}') }; } catch { return d; }
+})();
+const saveStoryOpt = () => localStorage.setItem('rivedi.story', JSON.stringify(storyOpt));
+let storyImg = { url: null, img: null };
+
+function storyPage(id) {
+  const w = Store.watch(id);
+  const t = w && Store.title(w.titleId);
+  if (!t) return '<div class="empty">This watch isn’t in your journal any more.</div>';
+  const score = Store.headline(w);
+  const how = howLine(w);
+  const chips = [
+    ['count', `${t.kind === 'TV' ? 'Show' : 'Film'} number`],
+    score != null && ['score', axisLabel(HEADLINE)],
+    how && ['how', 'How you watched'],
+    w.line.trim() && ['line', 'Your line'],
+  ].filter(Boolean);
+  const canShare = !!navigator.canShare;
+  return `<div class="narrow story-page">
+    <a class="back" href="${titleHref(t.id)}" data-act="back">${I.back}Back</a>
+    <h1 class="page-title">Share to your story</h1>
+    <div class="story-body">
+    <div class="story-wrap"><canvas id="story" width="1080" height="1920" aria-label="Story card for ${esc(t.name)}"></canvas></div>
+    <div class="story-tools">
+      <div class="seg" data-seg="storyTpl">${Story.TEMPLATES.map(([v, l]) => `<button class="${storyOpt.template === v ? 'on' : ''}" data-act="story-tpl" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="season-chips">${chips.map(([k, l]) => `<button class="${storyOpt[k] ? 'on' : ''}" data-act="story-opt" data-k="${k}" aria-pressed="${!!storyOpt[k]}">${esc(l)}</button>`).join('')}</div>
+      <div class="story-actions">
+        ${canShare ? `<button class="btn primary" data-act="story-share" data-id="${esc(w.id)}">Share</button>` : ''}
+        <button class="btn ${canShare ? 'tonal' : 'primary'}" data-act="story-save" data-id="${esc(w.id)}">Save image</button>
+      </div>
+      <p class="hint">Your review is never on the card, only your story line if you wrote one.</p>
+    </div>
+    </div>
+  </div>`;
+}
+
+function storyFacts(w, t) {
+  const p = placeOf(w);
+  const c = companyOf(w);
+  const { y } = ymd(w.day);
+  return {
+    name: t.name,
+    year: years(t),
+    credit: (t.credit || '').split(', ').filter(Boolean).slice(0, 2).join(' & '),
+    status: w.watching ? 'WATCHING' : isRewatch(w) ? 'REWATCHED' : 'WATCHED',
+    scope: t.kind === 'TV' ? part(w, t) : '',
+    number: storyOpt.count && w.precision !== 'UNKNOWN' ? yearNumber(w) : 0,
+    kind: t.kind === 'TV' ? 'Show' : 'Film',
+    date: w.precision === 'DAY' ? heroDate(w) : w.precision === 'YEAR' ? String(y) : '',
+    dateYear: y,
+    place: storyOpt.how ? p : null,
+    company: storyOpt.how ? c : null,
+    how: storyOpt.how ? Story.howLine(p, c) : '',
+    score: storyOpt.score && Store.headline(w) != null ? scoreText(Store.headline(w)) : null,
+    line: storyOpt.line ? w.line.trim() : '',
+    seed: Story.hash(t.id + w.id),
+  };
+}
+
+async function drawStory() {
+  const r = route();
+  const canvas = document.getElementById('story');
+  const w = Store.watch(r.a);
+  const t = w && Store.title(w.titleId);
+  if (!canvas || !t) return;
+  canvas.parentElement.classList.add('busy');
+  await Story.fonts();
+  if (storyImg.url !== t.poster) storyImg = { url: t.poster, img: await Story.loadPoster(t.poster) };
+  if (!canvas.isConnected) return;
+  Story.draw(canvas, storyOpt.template, storyFacts(w, t), storyImg.img);
+  canvas.parentElement.classList.remove('busy');
+}
+
+function storyBlob() {
+  const canvas = document.getElementById('story');
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+const storyName = (t) => `${t.name.replace(/[^A-Za-z0-9 _-]/g, '').trim() || 'Rivedi'}.png`;
 
 // ---------- search / add ----------
 
@@ -826,6 +911,7 @@ function render() {
       break;
     }
     case 'add': content = addPage(); title = 'Add · Rivedi'; break;
+    case 'story': content = storyPage(r.a); title = 'Story · Rivedi'; break;
     case 'new': content = newPage(r.a); break;
     case 'log': {
       if (r.a === 'new') {
@@ -861,6 +947,7 @@ function render() {
   slideSegs();
   if (entering || state.animateNext) enter(document.querySelector('main'));
   state.animateNext = false;
+  if (r.name === 'story') drawStory();
   if (r.name === 'add') {
     const inp = document.getElementById('add-q');
     inp?.focus();
@@ -929,8 +1016,20 @@ document.fonts?.ready.then(() => { segAt.clear(); slideSegs(); });
 let peek = null;
 let lastPeekClosed = 0;
 
+/** Watched before? Films: any earlier watch. Shows: an earlier watch of the same season(s) (Store.isRewatch). */
+const coversSame = (a, b) => (a.whole && b.whole) || (a.whole ? b.seasons.length > 0 : b.whole ? a.seasons.length > 0 : a.seasons.some((s) => b.seasons.includes(s)));
 function isRewatch(w) {
-  return Store.watchesOf(w.titleId).some((o) => !o.watching && o.id !== w.id && (o.day < w.day || (o.day === w.day && o.createdAt < w.createdAt)));
+  const tv = Store.title(w.titleId)?.kind === 'TV';
+  return Store.watchesOf(w.titleId).some((o) => !o.watching && o.id !== w.id && (o.day < w.day || (o.day === w.day && o.createdAt < w.createdAt)) && (!tv || coversSame(o, w)));
+}
+/** Which film (or show) of its year this watch is, counting dated finished watches in order; 0 when it can't say. */
+function yearNumber(w) {
+  if (w.precision !== 'DAY' || w.watching) return 0;
+  const kind = Store.title(w.titleId)?.kind;
+  const y = ymd(w.day).y;
+  const list = Store.diary().filter((o) => o.precision === 'DAY' && !o.watching && Store.title(o.titleId)?.kind === kind && ymd(o.day).y === y)
+    .sort((a, b) => a.day - b.day || a.createdAt - b.createdAt);
+  return list.findIndex((o) => o.id === w.id) + 1;
 }
 function heroDate(w) {
   if (w.precision === 'DAY') { const { d, m, y } = ymd(w.day); return `${d} ${MONTHS[m - 1]} ${y}`; }
@@ -956,7 +1055,7 @@ function peekContent(key) {
       t, name: t.name + (p ? ` · ${p}` : ''), meta: peekMeta(t),
       yours: v == null && !date ? '' : `${pill(v)}${date ? `<span class="muted">${isRewatch(w) ? 'Rewatched' : 'Watched'} ${esc(date)}</span>` : ''}`,
       actions: [
-        { label: 'Open', icon: I.open, run: () => go(titleHref(t.id)) },
+        { label: 'Story', icon: I.open, run: () => go(`#/story/${enc(w.id)}`) },
         { label: 'Edit', icon: I.edit, run: () => go(`#/log/edit/${enc(w.id)}`) },
         { label: 'Log again', icon: I.replay, run: () => go(`#/log/new/${enc(t.id)}`) },
       ],
@@ -1056,7 +1155,10 @@ function openPeek(el, key, { sticky = false } = {}) {
   lift.addEventListener('click', (ev) => {
     // A long-press on a touch screen ends with a click on the poster that just lifted: not an open.
     if (Date.now() - openedAt < 450) { ev.preventDefault(); return; }
+    // Tap the poster for its page (0.93.11).
+    ev.preventDefault();
     closePeek(true);
+    go(titleHref(c.t.id));
   });
   layer.querySelector('.peek-back').addEventListener('click', () => closePeek());
   layer.addEventListener('contextmenu', (ev) => { ev.preventDefault(); closePeek(); });
@@ -1256,6 +1358,39 @@ const actions = {
     if (!t) return;
     Store.editWatch(w.id, { stoppedAt: Date.now() });
     toast(`Stopped watching ${t.name}`, { label: 'Undo', run: () => Store.editWatch(w.id, { stoppedAt: null }) });
+  },
+  'story-tpl'(el) {
+    storyOpt.template = el.dataset.v;
+    saveStoryOpt();
+    el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
+    slideSegs();
+    drawStory();
+  },
+  'story-opt'(el) {
+    const k = el.dataset.k;
+    storyOpt[k] = !storyOpt[k];
+    saveStoryOpt();
+    el.classList.toggle('on', storyOpt[k]);
+    el.setAttribute('aria-pressed', String(storyOpt[k]));
+    drawStory();
+  },
+  async 'story-save'(el) {
+    const t = Store.title(Store.watch(el.dataset.id)?.titleId);
+    const blob = await storyBlob().catch(() => null);
+    if (!blob || !t) { toast('Couldn’t make the image'); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = storyName(t);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  },
+  async 'story-share'(el) {
+    const t = Store.title(Store.watch(el.dataset.id)?.titleId);
+    const blob = await storyBlob().catch(() => null);
+    if (!blob || !t) { toast('Couldn’t make the image'); return; }
+    const file = new File([blob], storyName(t), { type: 'image/png' });
+    if (!navigator.canShare?.({ files: [file] })) { actions['story-save'](el); return; }
+    try { await navigator.share({ files: [file] }); } catch (e) { if (e?.name !== 'AbortError') toast('Couldn’t share it; try Save image'); }
   },
   'spot-hide'(el) {
     const k = el.dataset.k;

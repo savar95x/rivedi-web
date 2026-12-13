@@ -432,3 +432,19 @@ html.theming .search, html.theming .menu { transition: background-color .35s eas
   .field .seg[data-seg=precision] button { flex: 1 1 auto; padding: 0 8px; font-size: 13.5px; }
   .field label.toggle .quiet { display: none; }
 }
+
+/* The story card page. */
+.story-page .story-wrap { position: relative; width: min(100%, 300px); aspect-ratio: 9 / 16; margin: 8px auto 0; border-radius: 20px; overflow: hidden; background: var(--highest); }
+.story-page canvas { display: block; width: 100%; height: 100%; transition: opacity .2s; }
+.story-page .story-wrap.busy canvas { opacity: .5; }
+.story-page .story-tools { display: flex; flex-direction: column; align-items: center; gap: 14px; margin: 22px 0 40px; }
+.story-page .story-tools .season-chips { justify-content: center; margin: 0; }
+.story-page .story-actions { display: flex; gap: 10px; }
+.story-page .hint { color: var(--quiet); font-size: 13px; margin: 0; text-align: center; }
+@media (min-width: 900px) {
+  .story-page .story-body { display: flex; align-items: center; gap: 48px; }
+  .story-page .story-wrap { width: 320px; margin: 8px 0 0; flex: none; }
+  .story-page .story-tools { align-items: flex-start; flex: 1; }
+  .story-page .story-tools .season-chips { justify-content: flex-start; }
+  .story-page .hint { text-align: left; }
+}
