@@ -35,6 +35,8 @@ const I = {
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
   replay: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6"/><path d="M4 4v4.6h4.6"/></svg>',
   unbookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/><path d="M9.5 10h5"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.1 6.4 6.4 2.1-6.4 2.1L12 19.5l-2.1-6.4L3.5 11l6.4-2.1z"/></svg>',
   sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v3h3M4 13a8 8 0 0 0 14.6 4.5M20 20v-3h-3"/></svg>',
 };
 
@@ -420,7 +422,7 @@ function watchlistPage() {
   const count = prefs.wlKind === 'TV' ? nShows : nFilms;
   const newest = prefs.wlSort !== 'added-old';
   return `<div class="narrow">
-    <h1 class="page-title">Watchlist</h1><p class="subline">&nbsp;</p>
+    <div class="title-line"><h1 class="page-title">Watchlist</h1><a class="btn tonal small" href="#/tonight" data-act="tonight-open">${I.spark}Tonight</a></div><p class="subline">&nbsp;</p>
     <div class="tools">
       <label class="search">${I.search}<input id="q" type="search" placeholder="Search ${plural(count, kind1(prefs.wlKind), kindN(prefs.wlKind))}" value="${esc(state.wlQuery)}" autocomplete="off"><kbd>/</kbd></label>
       <button class="sortpill" data-act="flip-added" title="${newest ? 'Newest first' : 'Oldest first'}">Added <span class="arrow ${newest ? '' : 'up'}">${I.down}</span></button>
@@ -605,6 +607,262 @@ function storyBlob() {
   return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
 }
 const storyName = (t) => `${t.name.replace(/[^A-Za-z0-9 _-]/g, '').trim() || 'Rivedi'}.png`;
+
+// ---------- Tonight (ExploreScreen.kt) ----------
+//
+// Your library as a stage: one poster in the spotlight, the rest turning away to either side like a revolver's
+// cylinder, endlessly round. Choose Unseen / Seen / Both, how long you have (films), films or shows, and moods.
+// Not remembered: it opens on unseen films every time, because finding something new is the main job.
+
+const GENRES = [
+  [/science.?fiction|sci.?fi|cyberpunk|space opera|dystopi|post.?apocalyptic|time.?travel/i, 'Sci-fi'],
+  [/action|superhero|martial arts|disaster/i, 'Action'], [/adventure|swashbuckl/i, 'Adventure'],
+  [/animat|anime|stop.?motion/i, 'Animation'], [/comedy|sitcom|satir|parody|spoof|mockumentary/i, 'Comedy'],
+  [/crime|gangster|heist|noir|detective|police|legal|courtroom|mafia/i, 'Crime'], [/documentar|docuseries/i, 'Documentary'],
+  [/drama|coming.?of.?age|melodrama|tragedy/i, 'Drama'], [/family|children/i, 'Family'], [/fantasy|fairy|sword and sorcery/i, 'Fantasy'],
+  [/histor|period|biograph|biopic|costume/i, 'History'], [/horror|slasher|zombie|vampire|monster/i, 'Horror'], [/music/i, 'Music'],
+  [/mystery|whodunit/i, 'Mystery'], [/romance|romantic|love/i, 'Romance'], [/sport|boxing|football|cricket|baseball|basketball|racing/i, 'Sport'],
+  [/thriller|suspense|psychological|spy|espionage|conspiracy/i, 'Thriller'], [/\bwar\b|military|anti.?war/i, 'War'], [/western/i, 'Western'],
+];
+/** Wikidata's fine genres folded into a short familiar list, in the title's own order (Genres.of). */
+const genresOf = (t) => [...new Set((t.genres || []).flatMap((g) => GENRES.filter(([re]) => re.test(g)).map(([, n]) => n)))];
+
+const TIMES = [['ANY', 'Any length'], ['UNDER_2H', 'Under 2h'], ['TWO_TO_3H', '2–3h'], ['OVER_3H', 'Over 3h']];
+const fitsTime = (time, m) => time === 'ANY' || (m != null && (time === 'UNDER_2H' ? m >= 1 && m < 120 : time === 'TWO_TO_3H' ? m >= 120 && m <= 180 : m > 180));
+
+/** Out yet? By the release date, else the year (Title.isOut). */
+function isOut(t) {
+  const r = t.released || '';
+  let d = null;
+  if (r.length >= 10) d = new Date(`${r.slice(0, 10)}T00:00:00`);
+  else if (r.length === 7) d = new Date(`${r}-01T00:00:00`);
+  else if (r.length === 4) d = new Date(`${r}-01-01T00:00:00`);
+  if (d && !Number.isNaN(d.getTime())) return d.getTime() <= Date.now();
+  return t.year == null || t.year <= new Date().getFullYear();
+}
+
+/** The episode after where you are (Shows.next). */
+function nextEpisode(t, p) {
+  if (p.episode == null) return p;
+  const n = t.seasonEpisodes?.[p.season - 1] > 0 ? t.seasonEpisodes[p.season - 1] : null;
+  const more = t.seasons != null ? p.season < t.seasons : true;
+  return n != null && p.episode >= n && more ? { season: p.season + 1, episode: 1 } : { season: p.season, episode: p.episode + 1 };
+}
+
+const tonight = { pool: 'UNSEEN', kind: 'MOVIE', time: 'ANY', genres: new Set(), at: 0, spinning: false };
+
+/** Everything on the watchlist or logged: seen once it has a finished watch; a show on the shelf is up next (library). */
+function library() {
+  const out = [];
+  for (const t of Store.titleList()) {
+    const ws = Store.watchesOf(t.id);
+    if (t.watchlistAt == null && !ws.length) continue;
+    const done = ws.filter((w) => !w.watching);
+    const on = t.kind === 'TV' ? ws.find((w) => w.watching && w.stoppedAt == null) : null;
+    const scored = done.find((w) => Store.headline(w) != null);
+    out.push({ t, seen: !on && done.length > 0, score: scored ? Store.headline(scored) : null, last: done[0] || null, next: on ? nextEpisode(t, progress(on)) : null });
+  }
+  const unseen = out.filter((f) => !f.seen).sort((a, b) => (b.t.pinnedAt ?? -1) - (a.t.pinnedAt ?? -1) || (b.t.watchlistAt ?? 0) - (a.t.watchlistAt ?? 0) || a.t.name.localeCompare(b.t.name));
+  const seen = out.filter((f) => f.seen).sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.t.name.localeCompare(b.t.name));
+  return tonight.pool === 'UNSEEN' ? unseen : tonight.pool === 'SEEN' ? seen : [...seen, ...unseen];
+}
+
+/** Narrowed by kind, what's out, moods and time; with shows, what you're watching first (explore). */
+function explore(all, genres) {
+  const time = tonight.kind === 'TV' ? 'ANY' : tonight.time;
+  const out = all.filter((f) => f.t.kind === tonight.kind && (f.seen || f.next || isOut(f.t))
+    && (!genres.size || genresOf(f.t).some((g) => genres.has(g))) && (f.t.kind === 'TV' || fitsTime(time, f.t.runtime)));
+  return tonight.kind === 'TV' ? [...out.filter((f) => f.next), ...out.filter((f) => !f.next)] : out;
+}
+
+/** The mood tiles, biggest first, each fronted by your purest title for it, a different one where possible (moods). */
+function moods(side) {
+  const gs = new Map(side.map((f) => [f.t.id, genresOf(f.t)]));
+  const groups = new Map();
+  for (const f of side) for (const g of gs.get(f.t.id)) { if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f.t); }
+  const fits = (t, g) => gs.get(t.id)[0] === g || gs.get(t.id).length <= 2;
+  const cand = new Map([...groups].map(([g, ts]) => {
+    const ok = ts.filter((t) => t.poster && fits(t, g));
+    const pool = g === 'Animation' ? ok : (ok.filter((t) => !gs.get(t.id).includes('Animation')).length ? ok.filter((t) => !gs.get(t.id).includes('Animation')) : ok);
+    return [g, [...pool].sort((a, b) => (gs.get(a.id)[0] === g ? 0 : 1) - (gs.get(b.id)[0] === g ? 0 : 1) || gs.get(a.id).length - gs.get(b.id).length)];
+  }));
+  const used = new Set();
+  const covers = new Map();
+  [...cand].sort((a, b) => a[1].length - b[1].length || a[0].localeCompare(b[0])).forEach(([g, c]) => {
+    const pick = c.find((t) => !used.has(t.id)) || c[0] || null;
+    if (pick) used.add(pick.id);
+    covers.set(g, pick);
+  });
+  return [...groups].map(([g, ts]) => ({ genre: g, count: ts.length, cover: covers.get(g) }))
+    .sort((a, b) => b.count - a.count || a.genre.localeCompare(b.genre));
+}
+
+let stageList = [];
+
+function tonightPage() {
+  const all = library();
+  const anything = Store.titleList().some((t) => t.watchlistAt != null || Store.watchesOf(t.id).length);
+  const head = `<a class="back" href="#/watchlist" data-act="back">${I.back}Watchlist</a><h1 class="page-title">Tonight</h1>`;
+  if (!anything) {
+    return `<div class="narrow">${head}<div class="empty"><div class="serif">Nothing to choose from yet</div>What you add to your watchlist lands here, to pick from by mood and by how long you have.</div></div>`;
+  }
+  const side = explore(all, new Set());
+  const ms = moods(side);
+  // A mood you picked that no longer fits films-or-shows or the time drops out.
+  for (const g of [...tonight.genres]) if (!ms.some((m) => m.genre === g)) tonight.genres.delete(g);
+  stageList = explore(all, tonight.genres);
+  if (tonight.at >= stageList.length) tonight.at = 0;
+  const narrowing = tonight.kind !== 'MOVIE' || tonight.genres.size || tonight.time !== 'ANY' || tonight.pool !== 'UNSEEN';
+  const menu = (k, label, on, opts, cur) => `<label class="menuchip ${on ? 'on' : ''}"><span>${esc(label)}</span>${I.down}
+    <select data-tonight="${k}" aria-label="${esc(label)}">${opts.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  return `<div class="narrow tonight">
+    <div class="tonight-glow" id="tonight-glow"></div>
+    ${head}
+    <div class="choices">
+      ${menu('pool', { UNSEEN: 'Unseen', SEEN: 'Seen', BOTH: 'Both' }[tonight.pool], tonight.pool !== 'UNSEEN', [['UNSEEN', 'Unseen'], ['SEEN', 'Seen'], ['BOTH', 'Both']], tonight.pool)}
+      ${tonight.kind !== 'TV' ? menu('time', tonight.time === 'ANY' ? 'Time' : TIMES.find(([v]) => v === tonight.time)[1], tonight.time !== 'ANY', TIMES, tonight.time) : ''}
+      ${menu('kind', tonight.kind === 'TV' ? 'Shows' : 'Films', tonight.kind === 'TV', [['MOVIE', 'Films'], ['TV', 'Shows']], tonight.kind)}
+      ${narrowing ? '<button class="btn text small" data-act="tonight-reset">Reset</button>' : ''}
+    </div>
+    ${stageList.length ? `<div class="stage" id="stage" tabindex="0" aria-label="Tonight: use the arrow keys to turn">
+        <div class="cyl" id="cyl"></div>
+        <button class="icon-btn stage-nav prev" data-act="stage-step" data-d="-1" aria-label="Previous">${I.back}</button>
+        <button class="icon-btn stage-nav next" data-act="stage-step" data-d="1" aria-label="Next">${I.back}</button>
+      </div>
+      <div class="spot" id="spot-text"></div>
+      <div class="spot-actions" id="spot-actions"></div>`
+    : `<div class="empty">${tonight.pool === 'SEEN' ? 'Nothing you’ve seen fits these choices.' : 'Nothing on your watchlist fits these choices.'}</div>`}
+    ${ms.length ? `<div class="mood-head"><span>Mood</span>${tonight.genres.size ? '<button class="btn text small" data-act="mood-clear">Clear</button>' : ''}</div>
+      <div class="moods">${ms.map((m) => `<button class="mood ${tonight.genres.has(m.genre) ? 'on' : ''} ${tonight.genres.size && !tonight.genres.has(m.genre) ? 'dim' : ''}" data-act="mood" data-g="${esc(m.genre)}" aria-pressed="${tonight.genres.has(m.genre)}">
+        ${m.cover ? `<img src="${esc(m.cover.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="mood-plain"></span>'}
+        <span class="mood-label"><b>${esc(m.genre)}</b><span>${m.count}</span></span></button>`).join('')}</div>` : ''}
+  </div>`;
+}
+
+/** Lays the cylinder out around tonight.at: the spotlight in front, neighbours turned away and pulled in. */
+function placeStage(animate = true) {
+  const cyl = document.getElementById('cyl');
+  if (!cyl || !stageList.length) return;
+  const n = stageList.length;
+  const at = ((tonight.at % n) + n) % n;
+  const reach = Math.min(3, Math.floor((n - 1) / 2));
+  const want = new Map();
+  for (let o = -reach; o <= reach; o++) want.set(((at + o) % n + n) % n, o);
+  if (n === 2) { want.clear(); want.set(at, 0); want.set((at + 1) % 2, 1); }
+  // Keep the poster elements that stay, so they glide; add the new ones at the far edge.
+  const have = new Map([...cyl.children].map((el) => [Number(el.dataset.i), el]));
+  for (const [i, el] of have) if (!want.has(i)) el.remove();
+  for (const [i, o] of want) {
+    let el = have.get(i);
+    if (!el) {
+      const f = stageList[i];
+      el = document.createElement('a');
+      el.className = 'chamber';
+      el.dataset.i = String(i);
+      el.href = titleHref(f.t.id);
+      el.draggable = false;
+      el.innerHTML = posterBox(f.t, f.seen && f.score != null ? pill(f.score, 'solid') : '');
+      el.style.transition = 'none';
+      el.style.transform = chamber(o + Math.sign(o || 1));
+      el.style.opacity = '0';
+      cyl.appendChild(el);
+      void el.offsetWidth;
+    }
+    el.style.transition = animate && motionOK() ? '' : 'none';
+    el.style.transform = chamber(o);
+    el.style.opacity = String(Math.max(0, 1 - 0.45 * Math.min(Math.abs(o), 1.5) - (Math.abs(o) > 2 ? 0.3 : 0)));
+    el.style.zIndex = String(10 - Math.abs(o));
+    el.classList.toggle('front', o === 0);
+    el.tabIndex = o === 0 ? 0 : -1;
+  }
+  const f = stageList[at];
+  const t = f.t;
+  const len = t.kind === 'TV' ? [t.seasons ? plural(t.seasons, 'season', 'seasons') : '', t.runtime ? `${runtime(t.runtime)} episodes` : ''].filter(Boolean).join(' · ') : runtime(t.runtime);
+  const sub = f.next ? `Up next · S${f.next.season}${f.next.episode != null ? ` E${f.next.episode}` : ''}` : [years(t), len].filter(Boolean).join(' · ');
+  const last = f.last && f.last.precision !== 'UNKNOWN' ? `last watched ${f.last.precision === 'YEAR' ? ymd(f.last.day).y : `${MONTHS[ymd(f.last.day).m - 1]} ${ymd(f.last.day).y}`}` : '';
+  const seenLine = f.seen ? ['Seen', f.score != null ? scoreText(f.score) : '', last].filter(Boolean).join(' · ') : '';
+  document.getElementById('spot-text').innerHTML = `<div class="spot-name">${esc(t.name)}</div><div class="spot-sub">${esc(sub)}</div>${seenLine ? `<div class="spot-seen">${esc(seenLine)}</div>` : ''}`;
+  document.getElementById('spot-actions').innerHTML = `${f.seen ? `<a class="btn primary" href="#/log/new/${enc(t.id)}">${I.replay}Log a rewatch</a>` : ''}
+    <button class="btn tonal" data-act="shuffle" ${n > 1 ? '' : 'disabled'}>${I.shuffle}Shuffle</button>`;
+  const glow = document.getElementById('tonight-glow');
+  if (glow) glow.style.setProperty('--glow', t.glow && t.glow.length ? argb(t.glow[0], 0.32) : 'rgba(226,149,122,.12)');
+  document.querySelectorAll('.stage-nav').forEach((b) => { b.hidden = n < 2; });
+}
+const chamber = (o) => `translateX(${o * 62}%) translateZ(${-Math.abs(o) * 60}px) rotateY(${-o * 32}deg) scale(${1 - 0.2 * Math.min(Math.abs(o), 1.5)})`;
+
+function turn(d, animate = true) {
+  if (!stageList.length) return;
+  tonight.at = (((tonight.at + d) % stageList.length) + stageList.length) % stageList.length;
+  placeStage(animate);
+}
+
+/** Shuffle: a real spin, at least once round (a few chambers for a big set), slowing to land anywhere. */
+function spin() {
+  const n = stageList.length;
+  if (n < 2 || tonight.spinning) return;
+  if (n === 2) { turn(1); return; }
+  if (!motionOK()) { turn(1 + Math.floor(Math.random() * (n - 1)), false); return; }
+  const steps = Math.min(n, 12) + Math.floor(Math.random() * n);
+  tonight.spinning = true;
+  let k = 0;
+  const tick = () => {
+    if (!document.getElementById('cyl')) { tonight.spinning = false; return; }
+    turn(1);
+    k++;
+    if (k >= steps) { tonight.spinning = false; return; }
+    const p = k / steps;
+    setTimeout(tick, 45 + 260 * p * p * p);
+  };
+  tick();
+}
+
+// Drag or swipe the stage, and the wheel sideways, to turn it; arrow keys too.
+let drag = null;
+document.addEventListener('pointerdown', (ev) => {
+  const st = ev.target.closest('#stage');
+  if (!st || ev.target.closest('button')) return;
+  drag = { x: ev.clientX, moved: 0, id: ev.pointerId };
+});
+document.addEventListener('pointermove', (ev) => {
+  if (!drag || ev.pointerId !== drag.id) return;
+  const dx = ev.clientX - drag.x;
+  if (Math.abs(dx) > 70) { turn(dx < 0 ? 1 : -1); drag.x = ev.clientX; drag.moved++; }
+});
+document.addEventListener('pointerup', () => { if (drag) setTimeout(() => { drag = null; }, 0); });
+document.addEventListener('click', (ev) => {
+  const ch = ev.target.closest('#cyl .chamber');
+  if (!ch) return;
+  if (drag?.moved) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
+  if (!ch.classList.contains('front')) {
+    // A side poster comes round instead of opening.
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const n = stageList.length;
+    let d = Number(ch.dataset.i) - tonight.at;
+    if (d > n / 2) d -= n;
+    if (d < -n / 2) d += n;
+    turn(d);
+  }
+}, true);
+let wheelAcc = 0;
+document.addEventListener('wheel', (ev) => {
+  if (!ev.target.closest?.('#stage') || Math.abs(ev.deltaX) <= Math.abs(ev.deltaY)) return;
+  ev.preventDefault();
+  wheelAcc += ev.deltaX;
+  if (Math.abs(wheelAcc) > 60) { turn(wheelAcc > 0 ? 1 : -1); wheelAcc = 0; }
+}, { passive: false });
+document.addEventListener('keydown', (ev) => {
+  if (route().name !== 'tonight' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (ev.key === 'ArrowRight') { ev.preventDefault(); turn(1); }
+  if (ev.key === 'ArrowLeft') { ev.preventDefault(); turn(-1); }
+});
+document.addEventListener('change', (ev) => {
+  const k = ev.target.dataset?.tonight;
+  if (!k) return;
+  tonight[k] = ev.target.value;
+  tonight.at = 0;
+  render();
+});
 
 // ---------- search / add ----------
 
@@ -912,6 +1170,7 @@ function render() {
     }
     case 'add': content = addPage(); title = 'Add · Rivedi'; break;
     case 'story': content = storyPage(r.a); title = 'Story · Rivedi'; break;
+    case 'tonight': tab = 'watchlist'; content = tonightPage(); title = 'Tonight · Rivedi'; break;
     case 'new': content = newPage(r.a); break;
     case 'log': {
       if (r.a === 'new') {
@@ -948,6 +1207,7 @@ function render() {
   if (entering || state.animateNext) enter(document.querySelector('main'));
   state.animateNext = false;
   if (r.name === 'story') drawStory();
+  if (r.name === 'tonight') placeStage(false);
   if (r.name === 'add') {
     const inp = document.getElementById('add-q');
     inp?.focus();
@@ -1391,6 +1651,33 @@ const actions = {
     const file = new File([blob], storyName(t), { type: 'image/png' });
     if (!navigator.canShare?.({ files: [file] })) { actions['story-save'](el); return; }
     try { await navigator.share({ files: [file] }); } catch (e) { if (e?.name !== 'AbortError') toast('Couldn’t share it; try Save image'); }
+  },
+  'tonight-open'() {
+    // Every time it opens: unseen films, from the first.
+    Object.assign(tonight, { pool: 'UNSEEN', kind: 'MOVIE', at: 0 });
+    go('#/tonight');
+  },
+  'tonight-reset'() {
+    Object.assign(tonight, { pool: 'UNSEEN', kind: 'MOVIE', time: 'ANY', at: 0 });
+    tonight.genres.clear();
+    render();
+  },
+  'stage-step'(el) { turn(Number(el.dataset.d)); },
+  shuffle() { spin(); },
+  mood(el) {
+    const g = el.dataset.g;
+    if (tonight.genres.has(g)) tonight.genres.delete(g); else tonight.genres.add(g);
+    tonight.at = 0;
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+  },
+  'mood-clear'() {
+    tonight.genres.clear();
+    tonight.at = 0;
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
   },
   'spot-hide'(el) {
     const k = el.dataset.k;

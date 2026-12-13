@@ -1,0 +1,35 @@
+# Publishes the site to apps.savar.is-a.dev/rivedi-web, the same way Breathe gets there: the static files are copied
+# into the rivedi-web folder of savar95x/react-apps (branch gh-pages), which serves apps.savar.is-a.dev.
+# Needs the repository secret API_TOKEN_GITHUB: a token that can push to savar95x/react-apps (Breathe uses the same).
+name: Deploy to apps.savar.is-a.dev
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-apps
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Collect the site
+        run: |
+          mkdir -p dist
+          cp index.html app.css ./*.png .nojekyll dist/
+          cp -r js dist/js
+
+      - name: Deploy to react-apps/rivedi-web
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          token: ${{ secrets.API_TOKEN_GITHUB }}
+          repository-name: savar95x/react-apps
+          branch: gh-pages
+          folder: dist
+          target-folder: rivedi-web
