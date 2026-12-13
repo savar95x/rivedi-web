@@ -1,12 +1,13 @@
-import * as Store from './store.js?v=5';
-import * as Drive from './drive.js?v=5';
-import * as Wiki from './wiki.js?v=5';
-import { CLIENT_ID } from './config.js?v=5';
-import * as Story from './story.js?v=5';
+import * as Store from './store.js?v=6';
+import * as Drive from './drive.js?v=6';
+import * as Wiki from './wiki.js?v=6';
+import { CLIENT_ID } from './config.js?v=6';
+import * as Story from './story.js?v=6';
+import * as Voice from './voice.js?v=6';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
   ENERGY, PLACES, COMPANY, WHERE, WITH, NONE, placeOf, companyOf, howLine, notesOf, optLabel,
-} from './model.js?v=5';
+} from './model.js?v=6';
 
 // ---------- little helpers ----------
 
@@ -35,6 +36,8 @@ const I = {
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
   replay: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6"/><path d="M4 4v4.6h4.6"/></svg>',
   unbookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/><path d="M9.5 10h5"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>',
   shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
   spark: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.1 6.4 6.4 2.1-6.4 2.1L12 19.5l-2.1-6.4L3.5 11l6.4-2.1z"/></svg>',
   sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v3h3M4 13a8 8 0 0 0 14.6 4.5M20 20v-3h-3"/></svg>',
@@ -459,14 +462,15 @@ function heroBlock(t, back = true) {
   </section>`;
 }
 
-function memoHtml(m, key) {
-  const secs = Math.round(m.durationMs / 1000);
-  const len = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+const clock = (ms) => { const s2 = Math.round(ms / 1000); return `${Math.floor(s2 / 60)}:${String(s2 % 60).padStart(2, '0')}`; };
+function memoHtml(m, key, removable = false) {
   const d = new Date(m.createdAt);
+  const wave = m.wave && m.wave.length ? `<div class="wave" aria-hidden="true">${m.wave.map((v) => `<i style="height:${Math.max(8, v)}%"></i>`).join('')}</div>` : '<progress max="1" value="0"></progress>';
   return `<div class="memo" data-memo="${esc(m.file)}" id="memo-${key}">
     <button class="play" data-act="play" data-file="${esc(m.file)}" aria-label="Play">${I.play}</button>
-    <div class="info">Voice memo · ${len}${m.createdAt ? ` · ${d.getDate()} ${MONTHS[d.getMonth()]}` : ''}
-      <progress max="1" value="0"></progress>
+    <div class="info"><div class="memo-top"><span>Voice memo · ${clock(m.durationMs)}${m.createdAt ? ` · ${d.getDate()} ${MONTHS[d.getMonth()]}` : ''}</span>
+      ${removable ? `<button class="icon-btn small" data-act="memo-del" data-file="${esc(m.file)}" aria-label="Delete memo">${I.x}</button>` : ''}</div>
+      ${wave}
       ${m.transcript ? `<div class="t">${esc(m.transcript)}</div>` : ''}
     </div><audio preload="none"></audio></div>`;
 }
@@ -959,7 +963,9 @@ function newForm(titleId, w) {
     placeTouched: false,
     companyTouched: false,
     revealed: new Set(),
-    memos: w?.memos || [],
+    newMemos: new Map(),
+    spokenLines: [],
+    memos: [...(w?.memos || [])],
     confirmDelete: false,
     finish: false,
     createdAt: w ? w.createdAt : Date.now(),
@@ -1051,10 +1057,19 @@ function logPage() {
         <label class="toggle"><input type="checkbox" data-f="whole" ${f.whole ? 'checked' : ''}> The whole show</label>
         ${f.whole ? '' : `<div class="season-chips">${Array.from({ length: maxSeason || 1 }, (_, i) => i + 1).map((s) => `<button class="${f.seasons.includes(s) ? 'on' : ''}" data-act="season" data-v="${s}">S${s}</button>`).join('')}</div>`}
       </div>` : ''}
-      ${axes.map((a) => rateField(a, f)).join('')}
     </div>
 
-    ${f.memos.length ? `<div class="group-title">Voice memos</div><div class="fields"><div class="field">${f.memos.map((m, i) => memoHtml(m, `log-${i}`)).join('')}<div class="hint">Record and remove memos on your phone.</div></div></div>` : ''}
+    <div class="talk">
+      <div class="talk-title">${f.memos.length ? 'Say more' : 'Talk about it'}</div>
+      ${Voice.canRecord ? `<button class="mic" data-act="talk" aria-label="Record a voice memo">${I.mic}</button>
+        <div class="talk-hint">${Voice.canTranscribe ? 'Your words go into Thoughts as you speak. Start with “quote” to keep a line.' : 'This browser can’t write down what you say, but the memo is kept.'}</div>`
+    : '<div class="talk-hint">This browser can’t record.</div>'}
+      ${f.memos.length ? `<div class="memos">${f.memos.map((m, i) => memoHtml(m, `log-${i}`, true)).join('')}</div>` : ''}
+    </div>
+
+    <div class="fields">
+      ${axes.map((a) => rateField(a, f)).join('')}
+    </div>
 
     <div class="group-title">If you like</div>
     <div class="fields">
@@ -1062,7 +1077,7 @@ function logPage() {
         ${showWhy ? `<label for="f-why" style="margin-top:16px">Why this score</label><textarea id="f-why" class="plain" data-f="why" data-opt="why" rows="2" placeholder="What earned it, what held it back">${esc(f.why)}</textarea>` : ''}
         ${showMood ? `<label for="f-mood" style="margin-top:16px">State of mind</label><input id="f-mood" type="text" data-f="mood" data-opt="mood" value="${esc(f.mood)}" placeholder="How you were, going in">` : ''}
         ${chips.length ? `<div class="opt-chips">${chips.map(([k, l]) => `<button class="btn tonal small" data-act="reveal" data-k="${k}">${I.plus}${l}</button>`).join('')}</div>` : ''}
-        <div class="hint">Kept a line? Add it on your phone, in Rewind → Lines.</div>
+        <div class="hint">Kept a line? Say “quote” first while you talk, or add it on your phone in Rewind → Lines.</div>
       </div>
     </div>
 
@@ -1080,6 +1095,134 @@ function logPage() {
     : `${f.id && !f.finish ? '<button class="btn danger" data-act="del-ask">Delete</button>' : ''}<span class="grow"></span><a class="btn text" href="#/diary" data-act="back">Cancel</a><button class="btn primary" data-act="save">${f.id && !f.finish ? 'Save' : 'Save to diary'}</button>`}
     </div>
   </div>`;
+}
+
+// ---------- Talk about it: the recording view (LogScreen's RecordingView) ----------
+
+let talking = null; // { rec, file, words, partial, timer, layer }
+
+function appendThought(seg) {
+  const m = Voice.SPOKEN_LINE.exec(seg);
+  if (m) {
+    const tx = m[1].replace(Voice.END_QUOTE, '').trim().replace(/^["“”]+|["“”]+$/g, '').trim();
+    if (tx) form.spokenLines.push(tx.charAt(0).toUpperCase() + tx.slice(1));
+    return 'line';
+  }
+  const s2 = seg.trim();
+  if (!s2) return null;
+  const sentence = s2.charAt(0).toUpperCase() + s2.slice(1);
+  const cur = form.thoughts.trimEnd();
+  form.thoughts = !cur ? sentence : /[.!?]$/.test(cur) ? `${cur} ${sentence}` : `${cur}. ${sentence}`;
+  return 'thought';
+}
+
+async function startTalk() {
+  if (talking || !form) return;
+  const t = Store.title(form.titleId) || detailsCache.get(form.titleId);
+  const target = form;
+  const words = [];
+  const layer = document.createElement('div');
+  layer.className = 'rec-layer';
+  const g = t?.glow && t.glow.length ? argb(t.glow[0], 0.4) : 'rgba(226,149,122,.22)';
+  layer.innerHTML = `<div class="rec-glow" style="--glow:${g}"></div>
+    <div class="rec-in">
+      <div class="rec-name">${esc(t?.name || '')}</div>
+      <div class="rec-time" id="rec-time">0:00</div>
+      <div class="rec-wave" id="rec-wave">${'<i></i>'.repeat(40)}</div>
+      <div class="rec-words" id="rec-words" aria-live="polite"><span class="quiet">${Voice.canTranscribe ? 'Listening…' : 'Recording. This browser can’t write down what you say.'}</span></div>
+      <div class="rec-note" id="rec-note"></div>
+      <div class="rec-actions"><button class="btn tonal" data-act="talk-pause">Pause</button>
+        <button class="mic stop" data-act="talk-stop" aria-label="Stop recording">${I.stop}</button><span class="rec-spacer"></span></div>
+    </div>`;
+  const showWords = (partial = '') => {
+    const el = layer.querySelector('#rec-words');
+    if (!words.length && !partial) return;
+    el.innerHTML = `${words.map((w) => `<span>${esc(w)}</span>`).join(' ')} <span class="partial">${esc(partial)}</span>`;
+    el.scrollTop = el.scrollHeight;
+  };
+  const rec = new Voice.Recorder({
+    onLevel: (v) => {
+      const bars = layer.querySelectorAll('#rec-wave i');
+      if (!bars.length) return;
+      for (let i = 0; i < bars.length - 1; i++) bars[i].style.height = bars[i + 1].style.height;
+      bars[bars.length - 1].style.height = `${Math.max(6, Math.round(v * 100))}%`;
+    },
+    onPartial: (p) => showWords(p),
+    onSegment: (seg) => {
+      if (form !== target) return;
+      const kind = appendThought(seg);
+      if (!kind) return;
+      words.push(kind === 'line' ? `“${seg.trim()}”` : seg.trim());
+      if (talking) talking.text = `${talking.text ? `${talking.text} ` : ''}${seg.trim()}`;
+      else {
+        // Words that arrive after Stop still reach the memo and Thoughts.
+        const m = target.memos[target.memos.length - 1];
+        if (m && target.newMemos.has(m.file)) m.transcript = `${m.transcript ? `${m.transcript} ` : ''}${seg.trim()}`;
+        if (route().name === 'log') { const ta = document.querySelector('[data-f=thoughts]'); if (ta) { ta.value = target.thoughts; autosize(ta); } }
+      }
+      showWords();
+    },
+    onError: (msg) => { const n = layer.querySelector('#rec-note'); if (n) n.textContent = msg; },
+  });
+  try {
+    await rec.start();
+  } catch (e) {
+    toast(e?.name === 'NotAllowedError' ? 'Rivedi needs the microphone: allow it in the address bar' : 'Couldn’t start the microphone');
+    return;
+  }
+  document.body.appendChild(layer);
+  requestAnimationFrame(() => layer.classList.add('open'));
+  const note = layer.querySelector('#rec-note');
+  if (rec.mode === 'service') note.textContent = 'Your browser’s speech service writes this down (Chrome: Google; Safari: Apple). The audio stays in your Drive.';
+  if (rec.mode === 'local') note.textContent = 'Written down on this device.';
+  talking = { rec, text: '', layer, timer: setInterval(() => { const el = layer.querySelector('#rec-time'); if (el) el.textContent = clock(rec.elapsedMs); }, 250) };
+}
+
+async function stopTalk() {
+  if (!talking) return;
+  const { rec, layer, timer } = talking;
+  clearInterval(timer);
+  const text = talking.text;
+  talking = null;
+  const out = await rec.stop();
+  layer.classList.remove('open');
+  setTimeout(() => layer.remove(), 220);
+  if (!form) return;
+  if (out) {
+    const file = `${crypto.randomUUID()}.${out.ext}`;
+    form.newMemos.set(file, out.blob);
+    form.memos.push({ file, durationMs: out.durationMs, createdAt: Date.now(), wave: out.wave, transcript: text });
+  } else {
+    toast('Too short to keep');
+  }
+  const y = window.scrollY;
+  render();
+  window.scrollTo(0, y);
+}
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && talking) { ev.preventDefault(); stopTalk(); return; }
+  if (ev.key === 'Escape') document.querySelector('.dialog-layer')?.remove();
+});
+window.addEventListener('hashchange', () => { if (talking) stopTalk(); });
+
+/** What the log holds, to tell whether anything changed since it opened. */
+const formShape = (f) => JSON.stringify([f.precision, f.date, f.year, f.backfill, f.whole, f.seasons, f.scores, f.thoughts.trim(), f.mood.trim(), f.why.trim(),
+  f.energy, f.place, f.company, f.memos.map((m) => m.file), f.spokenLines]);
+const formChanged = () => !!form && form.shape !== formShape(form);
+
+function askDiscard() {
+  document.querySelector('.dialog-layer')?.remove();
+  const recorded = form.newMemos.size > 0;
+  const d = document.createElement('div');
+  d.className = 'dialog-layer';
+  d.innerHTML = `<div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlg-t">
+    <h2 id="dlg-t">Discard this log?</h2>
+    <p>${recorded ? 'The voice memos you just recorded will be deleted too.' : 'Your changes won’t be saved.'}</p>
+    <div class="dialog-actions"><button class="btn text" data-act="discard-no">Keep editing</button><button class="btn primary" data-act="discard-yes">Discard</button></div>
+  </div>`;
+  d.addEventListener('click', (ev) => { if (ev.target === d) d.remove(); });
+  document.body.appendChild(d);
+  d.querySelector('[data-act=discard-no]').focus();
 }
 
 function refreshBackfill() {
@@ -1124,9 +1267,22 @@ function saveLog() {
     if (was && !f.companyTouched && companyOf(was) === f.company) delete context[WITH];
   }
   if (Object.keys(context).length) edit.context = context;
+  const before = f.id ? Store.watch(f.id) : null;
+  if (!before || before.memos.map((m) => m.file).join() !== f.memos.map((m) => m.file).join() || f.newMemos.size) edit.memos = f.memos;
   if (!f.id) edit.episodes = '';
   if (f.finish) edit.watching = false;
-  Store.saveWatch(edit);
+  // Lines you said ("quote, …") join the ones this watch already keeps.
+  let lines;
+  if (f.spokenLines.length) {
+    const kept = (Store.title(f.titleId)?.lines || []).filter((l) => f.id && l.watchId === f.id).map((l) => ({ id: l.id, text: l.text, who: l.who }));
+    lines = [...kept, ...f.spokenLines.map((text) => ({ id: crypto.randomUUID(), text, who: '' }))];
+  }
+  for (const m of f.memos) {
+    const blob = f.newMemos.get(m.file);
+    if (blob) Store.keepMemo(m.file, blob).then(() => Drive.soon());
+  }
+  Store.saveWatch(edit, lines);
+  if (f.spokenLines.length) toast(`${plural(f.spokenLines.length, 'line', 'lines')} kept`);
   const id = f.titleId;
   form = null;
   toast(f.id && !f.finish ? 'Saved' : 'Logged');
@@ -1174,12 +1330,13 @@ function render() {
     case 'new': content = newPage(r.a); break;
     case 'log': {
       if (r.a === 'new') {
-        if (!form || form.titleId !== r.b || form.id) form = newForm(r.b, null);
+        if (!form || form.titleId !== r.b || form.id) { form = newForm(r.b, null); form.shape = formShape(form); }
       } else if (r.a === 'edit' || r.a === 'finish') {
         const w = Store.watch(r.b);
         if (!w) { content = '<div class="empty">This watch isn’t in your journal any more.</div>'; break; }
         if (!form || form.id !== w.id || !!form.finish !== (r.a === 'finish')) {
           form = newForm(w.titleId, w);
+          form.shape = formShape(form);
           if (r.a === 'finish') {
             // Finished it: today, the whole show (LogScreen's finish).
             const t = Store.title(w.titleId);
@@ -1523,12 +1680,19 @@ async function play(btn) {
   try {
     if (!audio.src) {
       btn.innerHTML = '<span class="spinner" style="width:16px;height:16px;margin:0;border-width:2px"></span>';
-      audio.src = await Drive.memoUrl(btn.dataset.file);
+      const fresh = form?.newMemos?.get(btn.dataset.file);
+      audio.src = fresh ? URL.createObjectURL(fresh) : await Drive.memoUrl(btn.dataset.file);
       const bar = wrap.querySelector('progress');
-      audio.ontimeupdate = () => { if (audio.duration) bar.value = audio.currentTime / audio.duration; };
+      const bars = [...wrap.querySelectorAll('.wave i')];
+      // The progress: the bar fills, or the waveform lights up from the left.
+      const show = (x) => {
+        if (bar) bar.value = x;
+        bars.forEach((el, i) => el.classList.toggle('done', (i + 0.5) / bars.length <= x));
+      };
+      audio.ontimeupdate = () => { if (audio.duration && Number.isFinite(audio.duration)) show(audio.currentTime / audio.duration); };
       audio.onplay = () => { btn.innerHTML = I.pause; };
       audio.onpause = () => { btn.innerHTML = I.play; };
-      audio.onended = () => { btn.innerHTML = I.play; bar.value = 0; };
+      audio.onended = () => { btn.innerHTML = I.play; show(0); };
       audio.onerror = () => { btn.innerHTML = I.play; toast('This browser can’t play that memo (try Chrome or Firefox)'); };
     }
     player = { audio };
@@ -1706,11 +1870,19 @@ const actions = {
     location.replace(titleHref(d.id));
   },
   play(el) { play(el); },
-  back() {
+  back(el) {
+    // Leaving a log with changes asks first (LogScreen's "Discard this log?").
+    if (form && route().name === 'log' && formChanged() && !el?.dataset.sure) { askDiscard(); return; }
     // Back within the site; opened straight on a page, Back leads to the Diary.
     if (navCount > 1) history.back();
     else go('#/diary');
   },
+  'discard-yes'() {
+    document.querySelector('.dialog-layer')?.remove();
+    form = null;
+    if (navCount > 1) history.back(); else go('#/diary');
+  },
+  'discard-no'() { document.querySelector('.dialog-layer')?.remove(); },
 
   // log
   precision(el) {
@@ -1732,6 +1904,22 @@ const actions = {
   'score-clear'(el) {
     delete form.scores[el.dataset.axis];
     render();
+  },
+  async talk() { await startTalk(); },
+  'talk-pause'() {
+    if (!talking) return;
+    if (talking.rec.paused) talking.rec.resume(); else talking.rec.pause();
+    const b = document.querySelector('[data-act=talk-pause]');
+    if (b) b.textContent = talking.rec.paused ? 'Resume' : 'Pause';
+  },
+  async 'talk-stop'() { await stopTalk(); },
+  'memo-del'(el) {
+    const file = el.dataset.file;
+    const at = form.memos.findIndex((m) => m.file === file);
+    if (at < 0) return;
+    const [m] = form.memos.splice(at, 1);
+    render();
+    toast('Memo deleted', { label: 'Undo', run: () => { if (form && !form.memos.some((x) => x.file === file)) { form.memos.splice(at, 0, m); render(); } } });
   },
   'score-tap'(el, ev) {
     // Where you click along the bar: left is 1, right is 10, snapped to halves.
@@ -1861,7 +2049,7 @@ let navCount = 1;
 window.addEventListener('hashchange', () => { navCount++; menuOpen = false; render(); });
 window.addEventListener('scroll', onScroll, { passive: true });
 window.addEventListener('beforeunload', (ev) => {
-  if (dirty) { ev.preventDefault(); ev.returnValue = ''; }
+  if (dirty || talking || (route().name === 'log' && formChanged())) { ev.preventDefault(); ev.returnValue = ''; }
 });
 
 let dirty = false;

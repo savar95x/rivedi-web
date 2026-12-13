@@ -4,7 +4,7 @@
 import {
   readTitle, readWatch, patchTitle, patchWatch, patchWatchRaw, newTitleJson, newWatchJson, tombstoneWatch, stamp, HEADLINE,
   progress, today,
-} from './model.js?v=5';
+} from './model.js?v=6';
 
 const DB = 'rivedi';
 const KV = 'kv';
@@ -37,6 +37,34 @@ export async function kvSet(key, value) {
     tx.onerror = () => reject(tx.error);
   });
 }
+export async function kvDelete(key) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const tx = d.transaction(KV, 'readwrite');
+    tx.objectStore(KV).delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+/** A memo recorded here waits in this browser until the next sync puts it in Drive (the phone downloads it on play). */
+export async function keepMemo(file, blob) {
+  await kvSet(`memo:${file}`, blob);
+  const list = (await kvGet('pendingMemos')) || [];
+  if (!list.includes(file)) await kvSet('pendingMemos', [...list, file]);
+}
+export const memoBlob = (file) => kvGet(`memo:${file}`);
+export async function memoUploaded(file) {
+  const list = (await kvGet('pendingMemos')) || [];
+  await kvSet('pendingMemos', list.filter((f) => f !== file));
+}
+/** Memo files any live watch refers to. */
+export const referencedMemos = () => {
+  const out = new Set();
+  for (const { w } of watches.values()) if (!w.deleted) for (const m of w.memos) out.add(m.file);
+  return out;
+};
+
 export async function kvClear() {
   const d = await db();
   return new Promise((resolve, reject) => {
