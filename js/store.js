@@ -2,8 +2,9 @@
 // cached in IndexedDB so the site opens instantly and edits made offline wait for the next sync.
 
 import {
-  readTitle, readWatch, patchTitle, patchWatch, newTitleJson, newWatchJson, tombstoneWatch, stamp, HEADLINE,
-} from './model.js';
+  readTitle, readWatch, patchTitle, patchWatch, patchWatchRaw, newTitleJson, newWatchJson, tombstoneWatch, stamp, HEADLINE,
+  progress,
+} from './model.js?v=3';
 
 const DB = 'rivedi';
 const KV = 'kv';
@@ -263,6 +264,48 @@ export function saveWatch(edit, lines) {
   if (Object.keys(changes).length) putTitleRaw(patchTitle(title.raw, { ...changes, updatedAt: t }));
   changed();
   return w.id;
+}
+
+/** Puts a title back on the watchlist exactly as it was (Undo after Remove: same date added, same pin). */
+export function restoreWatchlist(id, watchlistAt, pinnedAt) {
+  const v = titles.get(id);
+  if (!v) return;
+  putTitleRaw(patchTitle(v.raw, { watchlistAt, pinnedAt, updatedAt: after(v.t.updatedAt) }));
+  changed();
+}
+
+/** A few fields of a watch (progress, stopping a show), as the phone's Store.saveWatch(w.copy(…)) would. */
+export function editWatch(id, changes) {
+  const v = watches.get(id);
+  if (!v || v.w.deleted) return;
+  putWatchRaw(patchWatchRaw(v.raw, { ...changes, updatedAt: after(v.w.updatedAt) }));
+  changed();
+}
+
+const episodesIn = (t, season) => (t.seasonEpisodes[season - 1] > 0 ? t.seasonEpisodes[season - 1] : null);
+const moreAfter = (t, season) => (t.seasons != null ? season < t.seasons : false) || episodesIn(t, season + 1) != null;
+
+/**
+ * +1 episode (Shows.plusOne): counts up; past a season's known last episode it rolls into the next season, and at the
+ * show's last episode it stays there. Returns where you are now and what to restore for Undo.
+ */
+export function plusOne(id) {
+  const v = watches.get(id);
+  const t = v && titles.get(v.w.titleId)?.t;
+  if (!t) return null;
+  const w = v.w;
+  const p = progress(w);
+  const n = episodesIn(t, p.season);
+  const next = (p.episode ?? 0) + 1;
+  let np;
+  if (n == null || next <= n) np = { season: p.season, episode: next };
+  else np = moreAfter(t, p.season) ? { season: p.season + 1, episode: 1 } : { season: p.season, episode: n };
+  let s = Math.max(1, np.season);
+  const last = t.ongoing ? null : t.seasons;
+  if (last != null) s = Math.min(s, last);
+  const undo = { progressSeason: w.progressSeason, progressEpisode: w.progressEpisode, seasons: w.seasons, whole: w.whole };
+  editWatch(id, { progressSeason: s, progressEpisode: np.episode, seasons: [s], whole: false });
+  return { season: s, episode: np.episode, undo };
 }
 
 export function deleteWatch(id) {

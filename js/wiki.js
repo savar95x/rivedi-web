@@ -1,7 +1,7 @@
 // Film and show data from Wikipedia + Wikidata (no key, open data) and TVmaze for shows: the same sources and the
 // same rules as the phone (Wiki.kt, Maze.kt, Extras.kt), so a title added here is the title the phone would add.
 
-import { DETAILS_V } from './model.js';
+import { DETAILS_V } from './model.js?v=3';
 
 const WP = 'https://en.wikipedia.org/w/api.php';
 const WD = 'https://www.wikidata.org/w/api.php';
@@ -39,6 +39,8 @@ function parseShow(o) {
     genres: Array.isArray(o.genres) ? o.genres.map(String) : [],
     endYear: parseInt(String(o.ended || '').slice(0, 4), 10) || null,
     ongoing: status === 'Running' || status === 'To Be Determined' || status === 'In Development',
+    // Minutes in an average episode (0.93.3): TVmaze's averageRuntime, else its fixed runtime.
+    runtime: [o.averageRuntime, o.runtime].map(Number).find((v) => Number.isInteger(v) && v > 0) ?? null,
     description: [year, kindText].filter(Boolean).join(' ') + (network ? ` · ${network}` : ''),
   };
 }
@@ -146,13 +148,13 @@ function merge(q, lists, shows) {
       const s = shows.find((s) => !used.has(s.id) && squash(s.name) === squash(h.name) && (h.year == null || s.year == null || Math.abs(h.year - s.year) <= 1));
       if (s) {
         used.add(s.id);
-        return [{ ...h, poster: s.poster || h.poster, maze: s.id, imdb: s.imdb, endYear: s.endYear, ongoing: s.ongoing }, i];
+        return [{ ...h, poster: s.poster || h.poster, maze: s.id, imdb: s.imdb, endYear: s.endYear, ongoing: s.ongoing, runtime: s.runtime }, i];
       }
     }
     return [h, i];
   });
   shows.filter((s) => !used.has(s.id)).slice(0, 6).forEach((s, i) => {
-    out.push([{ kind: 'TV', qid: '', wiki: '', name: s.name, year: s.year, poster: s.poster, description: s.description, maze: s.id, imdb: s.imdb, genres: s.genres, endYear: s.endYear, ongoing: s.ongoing }, i + 2]);
+    out.push([{ kind: 'TV', qid: '', wiki: '', name: s.name, year: s.year, poster: s.poster, description: s.description, maze: s.id, imdb: s.imdb, genres: s.genres, endYear: s.endYear, ongoing: s.ongoing, runtime: s.runtime }, i + 2]);
   });
   return out.map((x, k) => [...x, k])
     .sort((a, b) => matchScore(b[0].name, q) - matchScore(a[0].name, q) || a[1] - b[1] || a[2] - b[2])
@@ -299,7 +301,7 @@ export async function details(hit) {
   if (!hit.qid) {
     return {
       id, kind: hit.kind, name: hit.name, year: hit.year, poster: hit.poster, imdb: hit.imdb || '',
-      genres: (hit.genres || []).slice(0, 3), endYear: hit.endYear ?? null, ongoing: !!hit.ongoing,
+      genres: (hit.genres || []).slice(0, 3), endYear: hit.endYear ?? null, ongoing: !!hit.ongoing, runtime: hit.runtime ?? null,
       detailsV: DETAILS_V, detailsAt: now,
     };
   }
@@ -330,7 +332,8 @@ export async function details(hit) {
     people,
     countries: uniq(facts.countries.map((c) => names[c]).filter(Boolean)),
     languages: uniq(facts.languages.map((c) => names[c]).filter(Boolean)),
-    runtime: facts.runtime,
+    // A show's length is its average episode: TVmaze's, else Wikidata's (0.93.3).
+    runtime: hit.kind === 'TV' ? (show?.runtime ?? hit.runtime ?? facts.runtime) : facts.runtime,
     seasons: facts.seasons,
     genres: uniq(facts.genres.map((g) => names[g] && cleanGenre(names[g])).filter(Boolean)).slice(0, 3),
     overview: pg?.intro || '',

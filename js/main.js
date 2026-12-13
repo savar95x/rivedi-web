@@ -1,10 +1,10 @@
-import * as Store from './store.js';
-import * as Drive from './drive.js';
-import * as Wiki from './wiki.js';
-import { CLIENT_ID } from './config.js';
+import * as Store from './store.js?v=3';
+import * as Drive from './drive.js?v=3';
+import * as Wiki from './wiki.js?v=3';
+import { CLIENT_ID } from './config.js?v=3';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
-} from './model.js';
+} from './model.js?v=3';
 
 // ---------- little helpers ----------
 
@@ -28,12 +28,24 @@ const I = {
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+  open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
+  replay: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6"/><path d="M4 4v4.6h4.6"/></svg>',
+  unbookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/><path d="M9.5 10h5"/></svg>',
   sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v3h3M4 13a8 8 0 0 0 14.6 4.5M20 20v-3h-3"/></svg>',
 };
 
 const prefs = (() => {
-  const d = { diarySort: 'date', diaryView: 'list', wlKind: 'MOVIE', wlSort: 'recent', wlView: 'list' };
-  try { return { ...d, ...JSON.parse(localStorage.getItem('rivedi.ui') || '{}') }; } catch { return d; }
+  const d = { diarySort: 'date', diaryView: 'list', wlKind: 'MOVIE', wlSort: 'added', wlView: 'list' };
+  let p;
+  try { p = { ...d, ...JSON.parse(localStorage.getItem('rivedi.ui') || '{}') }; } catch { p = d; }
+  // Posters became the Gallery (app 0.93.5); the Watchlist's sort is Added, flipped for oldest first.
+  if (p.diaryView === 'posters') p.diaryView = 'gallery';
+  if (p.wlView === 'posters') p.wlView = 'gallery';
+  if (p.wlSort === 'recent') p.wlSort = 'added';
+  if (p.wlSort === 'oldest') p.wlSort = 'added-old';
+  return p;
 })();
 const savePrefs = () => localStorage.setItem('rivedi.ui', JSON.stringify(prefs));
 
@@ -154,39 +166,59 @@ function shell(content, tab) {
 
 // ---------- Diary ----------
 
+// The app's bands (Browse.Band): words, not ranges; the score is on every row.
 function bandOf(t) {
-  if (t == null) return 'Not rated';
-  if (t >= 85) return '8.5 and up';
-  if (t >= 75) return '7.5 – 8.4';
-  if (t >= 65) return '6.5 – 7.4';
-  return 'Below 6.5';
+  if (t == null) return 'Unrated';
+  if (t >= 85) return 'Great';
+  if (t >= 75) return 'Good';
+  if (t >= 65) return 'Decent';
+  return 'Weak';
 }
-const BAND_ORDER = ['8.5 and up', '7.5 – 8.4', '6.5 – 7.4', 'Below 6.5', 'Not rated'];
+const BAND_ORDER = ['Great', 'Good', 'Decent', 'Weak', 'Unrated'];
+/** "December" this year, "October 2025" before it (Fmt.month). */
+const monthLabel = (y, m) => (y === new Date().getFullYear() ? MONTHS_LONG[m - 1] : `${MONTHS_LONG[m - 1]} ${y}`);
+const byScore = (a, b) => (Store.headline(b) ?? -1) - (Store.headline(a) ?? -1) || b.day - a.day || b.createdAt - a.createdAt;
 
-function diaryGroups(list, sort, byYear) {
+function diaryGroups(list) {
   const groups = [];
   const at = new Map();
   const add = (k, w) => {
     if (!at.has(k)) { at.set(k, []); groups.push([k, at.get(k)]); }
     at.get(k).push(w);
   };
-  if (sort === 'rating') {
-    const sorted = [...list].sort((a, b) => (Store.headline(b) ?? -1) - (Store.headline(a) ?? -1) || b.day - a.day || b.createdAt - a.createdAt);
+  if (prefs.diarySort === 'rating') {
+    const sorted = [...list].sort(byScore);
     for (const b of BAND_ORDER) for (const w of sorted) if (bandOf(Store.headline(w)) === b) add(b, w);
     return groups;
   }
   for (const w of list) {
-    if (w.precision === 'UNKNOWN') add('Earlier', w);
+    if (w.precision === 'UNKNOWN') add('Date unknown', w);
     else if (w.precision === 'YEAR') add(`Sometime in ${ymd(w.day).y}`, w);
-    else {
-      const { y, m } = ymd(w.day);
-      add(byYear ? String(y) : `${MONTHS_LONG[m - 1]} ${y}`, w);
-    }
+    else { const { y, m } = ymd(w.day); add(monthLabel(y, m), w); }
   }
-  // "Earlier" (no date) always last.
-  const i = groups.findIndex((g) => g[0] === 'Earlier');
+  // Undated watches last: they could belong anywhere.
+  const i = groups.findIndex((g) => g[0] === 'Date unknown');
   if (i >= 0) groups.push(groups.splice(i, 1)[0]);
   return groups;
+}
+
+/** The quiet count at the end of a list: "28 films · 2 shows", distinct titles. */
+function countLine(titles) {
+  const ids = new Set();
+  let films = 0;
+  let shows = 0;
+  for (const t of titles) {
+    if (ids.has(t.id)) continue;
+    ids.add(t.id);
+    if (t.kind === 'TV') shows++; else films++;
+  }
+  const parts = [films && plural(films, 'film', 'films'), shows && plural(shows, 'show', 'shows')].filter(Boolean);
+  return parts.length ? `<p class="count">${parts.join(' · ')}</p>` : '';
+}
+
+/** One poster in the Gallery: the poster alone, filling its cell, small corners, nothing on or under it. */
+function galleryTile(t, href, peekKey) {
+  return `<a class="gtile" href="${href}" data-peek="${esc(peekKey)}" draggable="false">${posterBox(t)}</a>`;
 }
 
 function diaryList(q) {
@@ -196,99 +228,93 @@ function diaryList(q) {
       : `<div class="empty"><div class="serif">Nothing logged yet</div>Log what you watch here or on your phone, and it shows up in both.</div>`;
   }
   const byRating = prefs.diarySort === 'rating';
-  const groups = diaryGroups(list, prefs.diarySort, prefs.diaryView === 'posters');
-  if (prefs.diaryView === 'posters') {
-    const tile = (w) => {
-      const t = Store.title(w.titleId);
-      const { d, m, y } = ymd(w.day);
-      const date = w.precision !== 'DAY' ? (byRating ? whenText(w) : '') : byRating ? `${d} ${MONTHS[m - 1]} ${y}` : `${d} ${MONTHS[m - 1]}`;
-      return `<a class="tile" href="${titleHref(t.id)}">${posterBox(t)}<div class="cap"><div class="name">${nameWithPart(t, w)}</div><div class="sub"><span>${esc(date)}</span>${pill(Store.headline(w))}</div></div></a>`;
-    };
-    // By rating the wall is one grid, best first; by date it's grouped by year.
-    if (byRating) return `<div class="grid">${groups.flatMap(([, ws]) => ws).map(tile).join('')}</div>`;
-    return groups.map(([k, ws]) => `<div class="heading">${esc(k)}</div><div class="grid">${ws.map(tile).join('')}</div>`).join('');
+  const end = q ? '' : countLine(list.map((w) => Store.title(w.titleId)));
+  if (prefs.diaryView === 'gallery') {
+    // Every poster in the sort's order, one wall: no headings, captions or scores (hover or long-press for those).
+    const order = byRating ? [...list].sort(byScore) : list;
+    return `<div class="wall">${order.map((w) => galleryTile(Store.title(w.titleId), titleHref(w.titleId), `d:${w.id}`)).join('')}</div>${end}`;
   }
-  return groups.map(([k, ws]) => `<div class="heading">${esc(k)}</div><div class="group">${ws.map((w) => {
+  return diaryGroups(list).map(([k, ws]) => `<div class="heading">${esc(k)}</div><div class="group">${ws.map((w) => {
     const t = Store.title(w.titleId);
-    const sub = w.precision === 'DAY' && !byRating ? `${weekday(w.day)} ${ymd(w.day).d}` : whenText(w);
-    return `<a class="row" href="${titleHref(t.id)}">${thumb(t)}<div class="body"><div class="name">${nameWithPart(t, w)}${tvMark(t)}</div><div class="meta">${esc(sub)}</div></div><div class="slot">${pill(Store.headline(w))}</div></a>`;
-  }).join('')}</div>`).join('');
+    const sub = w.precision === 'DAY' ? (byRating ? whenText(w) : `${weekday(w.day)} ${ymd(w.day).d}`) : (byRating && w.precision === 'YEAR' ? String(ymd(w.day).y) : '');
+    return `<a class="row" href="${titleHref(t.id)}" data-peek="d:${esc(w.id)}">${thumb(t)}<div class="body"><div class="name">${nameWithPart(t, w)}${tvMark(t)}</div>${sub ? `<div class="meta">${esc(sub)}</div>` : ''}</div><div class="slot">${pill(Store.headline(w))}</div></a>`;
+  }).join('')}</div>`).join('') + end;
 }
 
 function diaryPage() {
   const q = state.diaryQuery;
   const y = new Date().getFullYear();
   let films = 0;
-  let shows = 0;
   const showSet = new Set();
   for (const w of Store.diary()) {
     if (w.precision === 'UNKNOWN' || ymd(w.day).y !== y) continue;
     const t = Store.title(w.titleId);
     if (t.kind === 'TV') showSet.add(t.id); else films++;
   }
-  shows = showSet.size;
-  const yearLine = films || shows
+  const shows = showSet.size;
+  const gallery = prefs.diaryView === 'gallery';
+  // The year line belongs to reading the diary (List); the Gallery is a wall right under the controls.
+  const yearLine = !gallery && (films || shows)
     ? `<p class="subline">${[films && plural(films, 'film', 'films'), shows && plural(shows, 'show', 'shows')].filter(Boolean).map((s) => `<b>${s}</b>`).join(' · ')} in ${y}</p>`
     : '<p class="subline">&nbsp;</p>';
-  return `<div class="narrow ${prefs.diaryView === 'posters' ? 'wide' : ''}">
+  return `<div class="narrow">
     <h1 class="page-title">Diary</h1>${yearLine}
     <div class="tools">
       <label class="search">${I.search}<input id="q" type="search" placeholder="Search ${plural(Store.diary().length, 'title', 'titles')}" value="${esc(q)}" autocomplete="off"><kbd>/</kbd></label>
       <div class="seg" data-seg="diarySort">${[['date', 'Date'], ['rating', 'Rating']].map(([v, l]) => `<button class="${prefs.diarySort === v ? 'on' : ''}" data-act="pref" data-k="diarySort" data-v="${v}">${l}</button>`).join('')}</div>
-      <div class="seg" data-seg="diaryView">${[['list', 'List'], ['posters', 'Posters']].map(([v, l]) => `<button class="${prefs.diaryView === v ? 'on' : ''}" data-act="pref" data-k="diaryView" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="seg" data-seg="diaryView">${[['list', 'List'], ['gallery', 'Gallery']].map(([v, l]) => `<button class="${prefs.diaryView === v ? 'on' : ''}" data-act="pref" data-k="diaryView" data-v="${v}">${l}</button>`).join('')}</div>
     </div>
-    <div id="list">${diaryList(q)}</div>
+    <div id="list" class="${gallery ? 'is-gallery' : ''}">${diaryList(q)}</div>
   </div>`;
 }
 
 // ---------- Watchlist ----------
 
+const progressLabel = (p) => `S${p.season}${p.episode != null ? ` · E${p.episode}` : ''}`;
+
 function wlList(q) {
   const kind = prefs.wlKind;
-  const all = Store.watchlist().filter((t) => t.kind === kind && matches(t, q));
-  const pinned = all.filter((t) => t.pinnedAt != null).sort((a, b) => b.pinnedAt - a.pinnedAt);
-  const rest = all.filter((t) => t.pinnedAt == null).sort((a, b) => (prefs.wlSort === 'oldest' ? a.watchlistAt - b.watchlistAt : b.watchlistAt - a.watchlistAt));
+  const newest = prefs.wlSort !== 'added-old';
+  const all = Store.watchlist().filter((t) => t.kind === kind && matches(t, q))
+    .sort((a, b) => (newest ? b.watchlistAt - a.watchlistAt : a.watchlistAt - b.watchlistAt));
+  // Pinned titles get their own place only newest first; oldest first they sit where they are.
+  const pinned = newest ? all.filter((t) => t.pinnedAt != null).sort((a, b) => b.pinnedAt - a.pinnedAt) : [];
+  const rest = newest ? all.filter((t) => t.pinnedAt == null) : all;
   const shelf = kind === 'TV' ? Store.shelf().filter((w) => matches(Store.title(w.titleId), q)) : [];
-  const posters = prefs.wlView === 'posters';
-  const out = [];
+  const end = q ? '' : countLine([...shelf.map((w) => Store.title(w.titleId)), ...all]);
 
-  if (shelf.length) {
-    out.push('<div class="heading">Watching</div>');
-    if (posters) {
-      out.push(`<div class="grid">${shelf.map((w) => {
-        const t = Store.title(w.titleId);
-        const p = progress(w);
-        return `<a class="tile" href="${titleHref(t.id)}">${posterBox(t, `<span class="badge">S${p.season}${p.episode != null ? ` · E${p.episode}` : ''}</span>`)}<div class="cap"><div class="name">${esc(t.name)}</div><div class="sub"><span>${sinceText(w.updatedAt)}</span></div></div></a>`;
-      }).join('')}</div>`);
-    } else {
-      out.push(`<div class="group">${shelf.map((w) => {
-        const t = Store.title(w.titleId);
-        const p = progress(w);
-        return `<a class="row" href="${titleHref(t.id)}">${thumb(t)}<div class="body"><div class="name">${esc(t.name)}</div><div class="meta">S${p.season}${p.episode != null ? ` · E${p.episode}` : ''}</div></div><div class="end">${sinceText(w.updatedAt)}</div></a>`;
-      }).join('')}</div>`);
-    }
-  }
-
-  const section = (label, list) => {
-    if (!list.length) return;
-    if (label) out.push(`<div class="heading">${esc(label)}</div>`);
-    if (posters) {
-      out.push(`<div class="grid">${list.map((t) => `<a class="tile" href="${titleHref(t.id)}">${posterBox(t, t.pinnedAt != null ? `<span class="pinned">${I.pin}</span>` : '')}<div class="cap"><div class="name">${esc(t.name)}</div><div class="sub"><span>${esc(years(t))}</span></div></div></a>`).join('')}</div>`);
-    } else {
-      out.push(`<div class="group">${list.map((t) => {
-        const meta = [years(t), t.credit].filter(Boolean).join(' · ');
-        return `<a class="row" href="${titleHref(t.id)}">${thumb(t)}<div class="body"><div class="name">${esc(t.name)}</div><div class="meta">${esc(meta)}</div></div><div class="end">${t.pinnedAt != null ? `<span class="pin" title="Pinned">${I.pin}</span>` : ''}</div></a>`;
-      }).join('')}</div>`);
-    }
-  };
-  section(pinned.length ? 'Pinned' : '', pinned);
-  section(pinned.length || shelf.length ? 'To watch' : '', rest);
-
-  if (!out.length) {
+  if (!all.length && !shelf.length) {
     return q ? `<div class="empty">Nothing on your watchlist matches “${esc(q)}”.</div>`
       : `<div class="empty"><div class="serif">${kind === 'TV' ? 'No shows waiting' : 'No films waiting'}</div>Add what you hear about with <b>Add</b>, here or on your phone.</div>`;
   }
-  return out.join('');
+
+  if (prefs.wlView === 'gallery') {
+    // What you're watching, then the watchlist in the sort's order: one wall, no headings or badges.
+    return `<div class="wall">${[
+      ...shelf.map((w) => galleryTile(Store.title(w.titleId), titleHref(w.titleId), `s:${w.id}`)),
+      ...[...pinned, ...rest].map((t) => galleryTile(t, titleHref(t.id), `w:${t.id}`)),
+    ].join('')}</div>${end}`;
+  }
+
+  const out = [];
+  if (shelf.length) {
+    out.push(`<div class="heading">Watching</div><div class="group">${shelf.map((w) => {
+      const t = Store.title(w.titleId);
+      return `<a class="row" href="${titleHref(t.id)}" data-peek="s:${esc(w.id)}">${thumb(t)}<div class="body"><div class="name">${esc(t.name)}</div><div class="meta">${progressLabel(progress(w))}</div></div><div class="end">${sinceText(w.updatedAt)}</div></a>`;
+    }).join('')}</div>`);
+  }
+  const row = (t) => `<a class="row" href="${titleHref(t.id)}" data-peek="w:${esc(t.id)}">${thumb(t)}<div class="body"><div class="name">${esc(t.name)}</div><div class="meta">${esc(years(t))}</div></div><div class="end">${t.pinnedAt != null ? `<span class="pin" title="Pinned">${I.pin}</span>` : ''}</div></a>`;
+  if (pinned.length) out.push(`<div class="heading">Pinned</div><div class="group">${pinned.map(row).join('')}</div>`);
+  // Month headings, as in the Diary.
+  const groups = [];
+  for (const t of rest) {
+    const d = new Date(t.watchlistAt);
+    const k = monthLabel(d.getFullYear(), d.getMonth() + 1);
+    if (!groups.length || groups[groups.length - 1][0] !== k) groups.push([k, []]);
+    groups[groups.length - 1][1].push(t);
+  }
+  for (const [k, ts] of groups) out.push(`<div class="heading">${esc(k)}</div><div class="group">${ts.map(row).join('')}</div>`);
+  return out.join('') + end;
 }
 
 function watchlistPage() {
@@ -296,17 +322,20 @@ function watchlistPage() {
   const nFilms = all.filter((t) => t.kind === 'MOVIE').length;
   const nShows = all.filter((t) => t.kind === 'TV').length + Store.shelf().length;
   const count = prefs.wlKind === 'TV' ? nShows : nFilms;
-  return `<div class="narrow ${prefs.wlView === 'posters' ? 'wide' : ''}">
-    <div class="title-row"><div><h1 class="page-title">Watchlist</h1><p class="subline">${plural(all.length + Store.shelf().length, 'title', 'titles')} waiting</p></div>
-      <div class="seg" data-seg="wlKind">${[['MOVIE', 'Films', nFilms], ['TV', 'Shows', nShows]].map(([v, l, n]) => `<button class="${prefs.wlKind === v ? 'on' : ''}" data-act="pref" data-k="wlKind" data-v="${v}">${l}<span class="n">${n}</span></button>`).join('')}</div></div>
+  const newest = prefs.wlSort !== 'added-old';
+  return `<div class="narrow">
+    <h1 class="page-title">Watchlist</h1><p class="subline">&nbsp;</p>
     <div class="tools">
-      <label class="search">${I.search}<input id="q" type="search" placeholder="Search ${plural(count, 'title', 'titles')}" value="${esc(state.wlQuery)}" autocomplete="off"><kbd>/</kbd></label>
-      <div class="seg" data-seg="wlSort">${[['recent', 'Newest'], ['oldest', 'Oldest']].map(([v, l]) => `<button class="${prefs.wlSort === v ? 'on' : ''}" data-act="pref" data-k="wlSort" data-v="${v}">${l}</button>`).join('')}</div>
-      <div class="seg" data-seg="wlView">${[['list', 'List'], ['posters', 'Posters']].map(([v, l]) => `<button class="${prefs.wlView === v ? 'on' : ''}" data-act="pref" data-k="wlView" data-v="${v}">${l}</button>`).join('')}</div>
+      <label class="search">${I.search}<input id="q" type="search" placeholder="Search ${plural(count, kind1(prefs.wlKind), kindN(prefs.wlKind))}" value="${esc(state.wlQuery)}" autocomplete="off"><kbd>/</kbd></label>
+      <button class="sortpill" data-act="flip-added" title="${newest ? 'Newest first' : 'Oldest first'}">Added <span class="arrow ${newest ? '' : 'up'}">${I.down}</span></button>
+      <div class="seg" data-seg="wlView">${[['list', 'List'], ['gallery', 'Gallery']].map(([v, l]) => `<button class="${prefs.wlView === v ? 'on' : ''}" data-act="pref" data-k="wlView" data-v="${v}">${l}</button>`).join('')}</div>
     </div>
-    <div id="list">${wlList(state.wlQuery)}</div>
+    <div class="seg kinds" data-seg="wlKind">${[['MOVIE', 'Films', nFilms], ['TV', 'Shows', nShows]].map(([v, l, n]) => `<button class="${prefs.wlKind === v ? 'on' : ''}" data-act="pref" data-k="wlKind" data-v="${v}">${l}<span class="n">${n}</span></button>`).join('')}</div>
+    <div id="list" class="${prefs.wlView === 'gallery' ? 'is-gallery' : ''}">${wlList(state.wlQuery)}</div>
   </div>`;
 }
+const kind1 = (k) => (k === 'TV' ? 'show' : 'film');
+const kindN = (k) => (k === 'TV' ? 'shows' : 'films');
 
 // ---------- title page ----------
 
@@ -475,6 +504,7 @@ function newForm(titleId, w) {
     lines,
     memos: w?.memos || [],
     confirmDelete: false,
+    finish: false,
     createdAt: w ? w.createdAt : Date.now(),
   };
 }
@@ -530,7 +560,7 @@ function logPage() {
   const axes = [HEADLINE, ...Object.keys(f.scores).filter((k) => k !== HEADLINE)];
   return `<div class="narrow">
     <a class="back" href="#/diary" data-act="back">${I.back}Cancel</a>
-    <h1 class="page-title">${f.id ? 'Edit' : 'Log'}</h1>
+    <h1 class="page-title">${f.id && !f.finish ? 'Edit' : 'Log'}</h1>
     <div class="log-film">${t.poster ? `<div class="art" style="background-image:url('${cssUrl(t.poster)}')"></div><img src="${esc(t.poster)}" alt="" referrerpolicy="no-referrer">` : '<div class="noart"></div>'}
       <div><div class="n">${esc(t.name)}</div><div class="quiet">${esc([years(t), t.credit].filter(Boolean).join(' · '))}</div></div></div>
 
@@ -566,7 +596,7 @@ function logPage() {
 
     <div class="savebar">
       ${f.confirmDelete ? `<div class="confirm grow"><span class="grow">Delete this watch${f.memos.length ? ' and its voice memos' : ''}?</span><button class="btn text small" data-act="del-no">Keep</button><button class="btn primary small" data-act="del-yes">Delete</button></div>`
-    : `${f.id ? '<button class="btn danger" data-act="del-ask">Delete</button>' : ''}<span class="grow"></span><a class="btn text" href="#/diary" data-act="back">Cancel</a><button class="btn primary" data-act="save">${f.id ? 'Save' : 'Log it'}</button>`}
+    : `${f.id && !f.finish ? '<button class="btn danger" data-act="del-ask">Delete</button>' : ''}<span class="grow"></span><a class="btn text" href="#/diary" data-act="back">Cancel</a><button class="btn primary" data-act="save">${f.id && !f.finish ? 'Save' : 'Log it'}</button>`}
     </div>
   </div>`;
 }
@@ -603,10 +633,11 @@ function saveLog() {
     backfill: f.backfill,
   };
   if (!f.id) edit.episodes = '';
+  if (f.finish) edit.watching = false;
   Store.saveWatch(edit, f.lines);
   const id = f.titleId;
   form = null;
-  toast(f.id ? 'Saved' : 'Logged');
+  toast(f.id && !f.finish ? 'Saved' : 'Logged');
   location.replace(titleHref(id));
 }
 
@@ -650,10 +681,18 @@ function render() {
     case 'log': {
       if (r.a === 'new') {
         if (!form || form.titleId !== r.b || form.id) form = newForm(r.b, null);
-      } else if (r.a === 'edit') {
+      } else if (r.a === 'edit' || r.a === 'finish') {
         const w = Store.watch(r.b);
         if (!w) { content = '<div class="empty">This watch isn’t in your journal any more.</div>'; break; }
-        if (!form || form.id !== w.id) form = newForm(w.titleId, w);
+        if (!form || form.id !== w.id || !!form.finish !== (r.a === 'finish')) {
+          form = newForm(w.titleId, w);
+          if (r.a === 'finish') {
+            // Finished it: today, the whole show (LogScreen's finish).
+            const t = Store.title(w.titleId);
+            Object.assign(form, { finish: true, precision: 'DAY', date: dayToIso(today()), backfill: false, backfillTouched: false,
+              whole: t?.kind === 'TV' ? true : form.whole, seasons: t?.kind === 'TV' ? [] : form.seasons });
+          }
+        }
       }
       content = form ? logPage() : '';
       title = `${form?.id ? 'Edit' : 'Log'} · Rivedi`;
@@ -731,6 +770,193 @@ function slideSegs() {
 }
 window.addEventListener('resize', () => { segAt.clear(); slideSegs(); });
 document.fonts?.ready.then(() => { segAt.clear(); slideSegs(); });
+
+// ---------- the long-press window (app 0.93.11, Peek.kt) ----------
+//
+// The poster (or row) stays where it is and lifts a little, with a cream outline and its own glow; everything else
+// blurs and darkens; a window opens above or below it with the details and three buttons. In the Gallery it opens
+// when you rest the pointer on a poster; anywhere, a right-click or a long-press opens it and keeps it open.
+
+let peek = null;
+let lastPeekClosed = 0;
+
+function isRewatch(w) {
+  return Store.watchesOf(w.titleId).some((o) => !o.watching && o.id !== w.id && (o.day < w.day || (o.day === w.day && o.createdAt < w.createdAt)));
+}
+function heroDate(w) {
+  if (w.precision === 'DAY') { const { d, m, y } = ymd(w.day); return `${d} ${MONTHS[m - 1]} ${y}`; }
+  if (w.precision === 'YEAR') return String(ymd(w.day).y);
+  return null;
+}
+/** year · director · runtime; shows: run · creators · "8 seasons · 22m" (Peek.peekMeta). */
+function peekMeta(t) {
+  const len = t.kind === 'TV' ? [t.seasons ? plural(t.seasons, 'season', 'seasons') : '', runtime(t.runtime)].filter(Boolean).join(' · ') : runtime(t.runtime);
+  return [years(t), t.credit, len].filter(Boolean).join(' · ');
+}
+
+function peekContent(key) {
+  const [kind, id] = [key.slice(0, 1), key.slice(2)];
+  if (kind === 'd') {
+    const w = Store.watch(id);
+    const t = w && Store.title(w.titleId);
+    if (!t) return null;
+    const p = part(w, t);
+    const v = Store.headline(w);
+    const date = heroDate(w);
+    return {
+      t, name: t.name + (p ? ` · ${p}` : ''), meta: peekMeta(t),
+      yours: v == null && !date ? '' : `${pill(v)}${date ? `<span class="muted">${isRewatch(w) ? 'Rewatched' : 'Watched'} ${esc(date)}</span>` : ''}`,
+      actions: [
+        { label: 'Open', icon: I.open, run: () => go(titleHref(t.id)) },
+        { label: 'Edit', icon: I.edit, run: () => go(`#/log/edit/${enc(w.id)}`) },
+        { label: 'Log again', icon: I.replay, run: () => go(`#/log/new/${enc(t.id)}`) },
+      ],
+    };
+  }
+  if (kind === 'w') {
+    const t = Store.title(id);
+    if (!t) return null;
+    const added = new Date(t.watchlistAt);
+    return {
+      t, name: t.name, meta: peekMeta(t),
+      yours: `<span class="muted">Added ${added.getDate()} ${MONTHS[added.getMonth()]} ${added.getFullYear()}</span>`,
+      actions: [
+        { label: t.pinnedAt != null ? 'Unpin' : 'Pin', icon: I.pin, run: () => actions.pin({ dataset: { id: t.id } }) },
+        { label: 'Log', icon: I.edit, style: 'primary', run: () => go(`#/log/new/${enc(t.id)}`) },
+        { label: 'Remove', icon: I.unbookmark, style: 'destructive', collapses: true, run: () => actions.unlist({ dataset: { id: t.id } }) },
+      ],
+    };
+  }
+  if (kind === 's') {
+    const w = Store.watch(id);
+    const t = w && Store.title(w.titleId);
+    if (!t) return null;
+    const since = sinceText(w.updatedAt).toLowerCase();
+    return {
+      t, name: t.name, meta: peekMeta(t),
+      yours: `<span>At ${progressLabel(progress(w))}<span class="muted"> · moved on ${since === 'today' || since === 'yesterday' ? since : `${since} ago`}</span></span>`,
+      actions: [
+        { label: '+1 episode', icon: I.plus, run: () => {
+          const r = Store.plusOne(w.id);
+          if (r) toast(`At ${progressLabel(r)}`, { label: 'Undo', run: () => Store.editWatch(w.id, r.undo) });
+        } },
+        { label: 'Log', icon: I.edit, style: 'primary', run: () => go(`#/log/finish/${enc(w.id)}`) },
+        { label: 'Remove', icon: I.x, style: 'destructive', collapses: true, run: () => {
+          Store.editWatch(w.id, { stoppedAt: Date.now() });
+          toast(`Stopped watching ${t.name}`, { label: 'Undo', run: () => Store.editWatch(w.id, { stoppedAt: null }) });
+        } },
+      ],
+    };
+  }
+  return null;
+}
+
+function openPeek(el, key, { sticky = false } = {}) {
+  closePeek(true);
+  const c = peekContent(key);
+  if (!c) return;
+  const r = el.getBoundingClientRect();
+  const poster = el.classList.contains('gtile');
+  // The poster's glow (worked out on the phone), else coral: a halo behind the poster, a faint tint on the window.
+  const g = c.t.glow && c.t.glow.length ? c.t.glow[0] : 0xFFE2957A;
+  const layer = document.createElement('div');
+  layer.className = 'peek-layer';
+  layer.style.setProperty('--halo', argb(g, 0.45));
+  layer.style.setProperty('--tint', argb(g, 0.16));
+
+  const lift = el.cloneNode(true);
+  lift.classList.add('peek-lift', poster ? 'is-poster' : 'is-row');
+  lift.removeAttribute('data-peek');
+  Object.assign(lift.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  lift.querySelectorAll('img').forEach((i) => i.classList.add('in'));
+
+  const below = r.top + r.height / 2 < window.innerHeight / 2;
+  const win = document.createElement('div');
+  win.className = `peek-win ${below ? 'below' : 'above'}`;
+  win.innerHTML = `<div class="pk-name">${esc(c.name)}</div>${c.meta ? `<div class="pk-meta">${esc(c.meta)}</div>` : ''}
+    ${c.yours ? `<div class="pk-yours">${c.yours}</div>` : ''}
+    <div class="pk-actions">${c.actions.map((a, i) => `<button class="pk-btn ${a.style || ''}" data-i="${i}">${a.icon}<span>${esc(a.label)}</span></button>`).join('')}</div>`;
+
+  layer.innerHTML = '<div class="peek-back"></div>';
+  layer.append(lift, win);
+  document.body.appendChild(layer);
+
+  const width = Math.min(440, window.innerWidth - 32);
+  win.style.width = `${width}px`;
+  win.style.left = `${Math.max(16, Math.min(r.left + r.width / 2 - width / 2, window.innerWidth - width - 16))}px`;
+  const h = win.offsetHeight;
+  const top = below ? r.bottom + 14 : r.top - 14 - h;
+  win.style.top = `${Math.max(16, Math.min(top, window.innerHeight - h - 16))}px`;
+
+  const openedAt = Date.now();
+  peek = { layer, lift, sticky, key, leaveTimer: null };
+  requestAnimationFrame(() => layer.classList.add('open'));
+
+  win.addEventListener('click', (ev) => {
+    const b = ev.target.closest('.pk-btn');
+    if (!b) return;
+    const a = c.actions[Number(b.dataset.i)];
+    if (a.collapses) {
+      lift.classList.add('collapsing');
+      setTimeout(() => { closePeek(true); a.run(); }, 180);
+    } else {
+      closePeek(true);
+      a.run();
+    }
+  });
+  lift.addEventListener('click', (ev) => {
+    // A long-press on a touch screen ends with a click on the poster that just lifted: not an open.
+    if (Date.now() - openedAt < 450) { ev.preventDefault(); return; }
+    closePeek(true);
+  });
+  layer.querySelector('.peek-back').addEventListener('click', () => closePeek());
+  layer.addEventListener('contextmenu', (ev) => { ev.preventDefault(); closePeek(); });
+  if (!sticky) {
+    const stay = () => { clearTimeout(peek?.leaveTimer); };
+    const leave = () => { if (peek) { clearTimeout(peek.leaveTimer); peek.leaveTimer = setTimeout(() => closePeek(), 160); } };
+    lift.addEventListener('pointerenter', stay);
+    win.addEventListener('pointerenter', stay);
+    lift.addEventListener('pointerleave', leave);
+    win.addEventListener('pointerleave', leave);
+  }
+}
+
+function closePeek(now = false) {
+  if (!peek) return;
+  const { layer } = peek;
+  clearTimeout(peek.leaveTimer);
+  peek = null;
+  lastPeekClosed = Date.now();
+  if (now || !motionOK()) { layer.remove(); return; }
+  layer.classList.remove('open');
+  setTimeout(() => layer.remove(), 220);
+}
+
+let hoverTimer = null;
+document.addEventListener('pointerover', (ev) => {
+  if (ev.pointerType !== 'mouse' || peek) return;
+  const tile = ev.target.closest('.gtile[data-peek]');
+  if (!tile) return;
+  clearTimeout(hoverTimer);
+  // Rest on a poster to see it; once one is open, the next comes quicker (skimming the wall).
+  const wait = Date.now() - lastPeekClosed < 700 ? 140 : 420;
+  hoverTimer = setTimeout(() => { if (tile.isConnected && tile.matches(':hover') && !peek) openPeek(tile, tile.dataset.peek); }, wait);
+});
+document.addEventListener('pointerout', (ev) => {
+  const tile = ev.target.closest('.gtile');
+  if (tile && !tile.contains(ev.relatedTarget)) clearTimeout(hoverTimer);
+});
+document.addEventListener('contextmenu', (ev) => {
+  const el = ev.target.closest('[data-peek]');
+  if (!el || ev.shiftKey) return; // Shift + right-click keeps the browser's own menu
+  ev.preventDefault();
+  clearTimeout(hoverTimer);
+  openPeek(el, el.dataset.peek, { sticky: true });
+});
+window.addEventListener('scroll', () => { if (peek) closePeek(); }, { passive: true });
+window.addEventListener('resize', () => closePeek(true));
+window.addEventListener('hashchange', () => closePeek(true));
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && peek) closePeek(); });
 
 /** Only the list under a search box, so typing keeps focus. */
 function renderList() {
@@ -827,14 +1053,24 @@ const actions = {
   },
   pin(el) {
     const t = Store.title(el.dataset.id);
-    Store.setPinned(t.id, t.pinnedAt == null);
+    const on = t.pinnedAt == null;
+    Store.setPinned(t.id, on);
+    toast(on ? 'Pinned' : 'Unpinned', { label: 'Undo', run: () => Store.setPinned(t.id, !on) });
   },
   unlist(el) {
     const id = el.dataset.id;
     const t = Store.title(id);
-    const pinned = t.pinnedAt != null;
+    const { watchlistAt, pinnedAt } = t;
     Store.setWatchlist(id, false);
-    toast('Removed from your watchlist', { label: 'Undo', run: () => { Store.setWatchlist(id, true); if (pinned) Store.setPinned(id, true); } });
+    toast(`Removed ${t.name}`, { label: 'Undo', run: () => Store.restoreWatchlist(id, watchlistAt, pinnedAt) });
+  },
+  'flip-added'() {
+    prefs.wlSort = prefs.wlSort === 'added-old' ? 'added' : 'added-old';
+    savePrefs();
+    const y = window.scrollY;
+    render();
+    enter(document.getElementById('list'));
+    window.scrollTo(0, Math.min(y, document.querySelector('.tools')?.offsetTop ?? 0));
   },
   list(el) {
     Store.setWatchlist(el.dataset.id, true);

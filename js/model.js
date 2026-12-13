@@ -272,11 +272,19 @@ export function patchWatch(raw, w) {
   const set = {
     day: w.day, precision: w.precision, seasons: w.seasons, whole: w.whole,
     mood: w.mood, thoughts: w.thoughts, why: w.why, line: w.line,
-    isBackfill: w.backfill, scoredAt: w.scoredAt, updatedAt: w.updatedAt,
+    isBackfill: w.backfill, scoredAt: w.scoredAt, updatedAt: w.updatedAt, watching: w.watching,
   };
   for (const [k, v] of Object.entries(set)) if (v !== undefined) o[k] = v;
   if (w.scores) Object.assign(o, scoresJson(w.scores));
   if (w.listedAt !== undefined) setOpt(o, 'listedAt', w.listedAt);
+  o.v = FORMAT;
+  return o;
+}
+
+/** A copy of a watch's raw JSON with [changes] set as given (null removes a key, as putOpt does on the phone). */
+export function patchWatchRaw(raw, changes) {
+  const o = structuredClone(raw);
+  for (const [k, v] of Object.entries(changes)) setOpt(o, k, v);
   o.v = FORMAT;
   return o;
 }
