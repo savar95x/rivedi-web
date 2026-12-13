@@ -346,12 +346,13 @@ html.theming .search, html.theming .menu { transition: background-color .35s eas
 /* ---------- Gallery (app 0.93): the poster wall ---------- */
 
 #list.is-gallery { margin-top: -4px; }
-.wall { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
+.wall { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+@media (max-width: 720px) { .wall { grid-template-columns: repeat(3, 1fr); gap: 4px; } }
 .gtile { display: block; min-width: 0; -webkit-touch-callout: none; user-select: none; }
 .gtile .poster { border-radius: 4px; }
 .gtile .poster .ph { font-size: 15px; }
 .count { color: var(--quiet); font-size: 13px; margin: 18px 0 0; padding: 0 var(--inset); }
-#list.is-gallery .count { padding: 0 2px; }
+#list.is-gallery .count { padding: 0 4px; }
 
 /* Watchlist controls: Films | Shows flush left under the search bar, Added flips its arrow. */
 .seg.kinds { margin: -12px 0 16px; }

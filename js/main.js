@@ -1,10 +1,10 @@
-import * as Store from './store.js?v=3';
-import * as Drive from './drive.js?v=3';
-import * as Wiki from './wiki.js?v=3';
-import { CLIENT_ID } from './config.js?v=3';
+import * as Store from './store.js?v=4';
+import * as Drive from './drive.js?v=4';
+import * as Wiki from './wiki.js?v=4';
+import { CLIENT_ID } from './config.js?v=4';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
-} from './model.js?v=3';
+} from './model.js?v=4';
 
 // ---------- little helpers ----------
 
@@ -932,25 +932,51 @@ function closePeek(now = false) {
   setTimeout(() => layer.remove(), 220);
 }
 
-let hoverTimer = null;
-document.addEventListener('pointerover', (ev) => {
-  if (ev.pointerType !== 'mouse' || peek) return;
+// Hover intent, the way production apps do it (jQuery's hoverIntent, Netflix's rows, macOS tooltips): passing over
+// a poster does nothing. The window opens only once the pointer has come to rest on one: it has to stay within a few
+// pixels for a while, and moving resets the wait. Nothing opens while the page scrolls or just after, or when the
+// window isn't focused. Once one has been open, the next poster you rest on opens a little sooner (skimming the wall).
+const INTENT = { rest: 650, restWarm: 350, slop: 6, warmFor: 1200, afterScroll: 400 };
+let intent = null; // { tile, x, y, timer }
+let lastScroll = 0;
+
+function armIntent(tile, x, y) {
+  clearTimeout(intent?.timer);
+  const warm = Date.now() - lastPeekClosed < INTENT.warmFor;
+  const wait = warm ? INTENT.restWarm : INTENT.rest;
+  intent = { tile, x, y, timer: setTimeout(() => {
+    const ok = intent && intent.tile === tile && tile.isConnected && tile.matches(':hover') && !peek
+      && document.hasFocus() && Date.now() - lastScroll > INTENT.afterScroll;
+    if (ok) openPeek(tile, tile.dataset.peek);
+    intent = null;
+  }, wait) };
+}
+function dropIntent() {
+  clearTimeout(intent?.timer);
+  intent = null;
+}
+
+document.addEventListener('pointermove', (ev) => {
+  if (ev.pointerType !== 'mouse' || peek || ev.buttons) { if (ev.buttons) dropIntent(); return; }
   const tile = ev.target.closest('.gtile[data-peek]');
-  if (!tile) return;
-  clearTimeout(hoverTimer);
-  // Rest on a poster to see it; once one is open, the next comes quicker (skimming the wall).
-  const wait = Date.now() - lastPeekClosed < 700 ? 140 : 420;
-  hoverTimer = setTimeout(() => { if (tile.isConnected && tile.matches(':hover') && !peek) openPeek(tile, tile.dataset.peek); }, wait);
-});
+  if (!tile) { if (intent) dropIntent(); return; }
+  // Still moving: start the wait again from here. At rest (within a few pixels): let it run.
+  if (!intent || intent.tile !== tile || Math.hypot(ev.clientX - intent.x, ev.clientY - intent.y) > INTENT.slop) {
+    armIntent(tile, ev.clientX, ev.clientY);
+  }
+}, { passive: true });
 document.addEventListener('pointerout', (ev) => {
   const tile = ev.target.closest('.gtile');
-  if (tile && !tile.contains(ev.relatedTarget)) clearTimeout(hoverTimer);
+  if (tile && !tile.contains(ev.relatedTarget) && intent?.tile === tile) dropIntent();
 });
+document.addEventListener('pointerdown', dropIntent, true);
+window.addEventListener('scroll', () => { lastScroll = Date.now(); dropIntent(); }, { passive: true });
+window.addEventListener('blur', dropIntent);
 document.addEventListener('contextmenu', (ev) => {
   const el = ev.target.closest('[data-peek]');
   if (!el || ev.shiftKey) return; // Shift + right-click keeps the browser's own menu
   ev.preventDefault();
-  clearTimeout(hoverTimer);
+  dropIntent();
   openPeek(el, el.dataset.peek, { sticky: true });
 });
 window.addEventListener('scroll', () => { if (peek) closePeek(); }, { passive: true });
