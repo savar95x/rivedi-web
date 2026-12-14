@@ -1,7 +1,7 @@
 // Film and show data from Wikipedia + Wikidata (no key, open data) and TVmaze for shows: the same sources and the
 // same rules as the phone (Wiki.kt, Maze.kt, Extras.kt), so a title added here is the title the phone would add.
 
-import { DETAILS_V } from './model.js?v=7';
+import { DETAILS_V } from './model.js?v=8';
 
 const WP = 'https://en.wikipedia.org/w/api.php';
 const WD = 'https://www.wikidata.org/w/api.php';
@@ -229,6 +229,7 @@ function parseEntity(e) {
     directors: ids('P57'), creators: ids('P170'), genres: ids('P136'),
     runtime, seasons: seasons > 0 ? seasons : null,
     countries: ids('P495'), languages: ids('P364'),
+    cast: [...new Set(ids('P161'))].slice(0, 5),
   };
 }
 
@@ -310,7 +311,7 @@ export async function details(hit) {
   if (!entity || entity.missing !== undefined) throw new Error('Not on Wikidata');
   const facts = parseEntity(entity);
   const extra = extras(entity);
-  const refs = [...new Set([...facts.directors, ...facts.creators, ...facts.genres, ...facts.countries, ...facts.languages])];
+  const refs = [...new Set([...facts.directors, ...facts.creators, ...facts.genres, ...facts.countries, ...facts.languages, ...facts.cast])];
   const names = refs.length ? await labels(refs) : {};
   const people = [...new Set(hit.kind === 'TV' ? (facts.creators.length ? facts.creators : facts.directors) : facts.directors)].slice(0, 3);
   const wiki = entity.sitelinks?.enwiki?.title || hit.wiki;
@@ -330,6 +331,8 @@ export async function details(hit) {
     ongoing: show?.ongoing === true,
     credit: people.map((p) => names[p]).filter(Boolean).join(', '),
     people,
+    // Top-billed cast (0.94): Wikidata's cast members in their listed order, up to five.
+    cast: facts.cast.map((c) => names[c]).filter(Boolean),
     countries: uniq(facts.countries.map((c) => names[c]).filter(Boolean)),
     languages: uniq(facts.languages.map((c) => names[c]).filter(Boolean)),
     // A show's length is its average episode: TVmaze's, else Wikidata's (0.93.3).

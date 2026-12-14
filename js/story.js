@@ -188,7 +188,7 @@ function grain(c, x, y, w, h, seed, alpha) {
 
 /** "At the cinema with a group", "At home, alone", "On the go", "With someone" (Story.howLine). */
 export function howLine(place, company) {
-  const where = { cinema: 'At the cinema', home: 'At home', on_the_go: 'On the go' }[place] || null;
+  const where = { cinema: 'At the cinema', home_theatre: 'In the home theatre', tv_laptop: 'At home', phone: 'On my phone' }[place] || null;
   const withs = { alone: 'alone', someone: 'with someone', group: 'with a group' }[company] || null;
   if (where && withs) return company === 'alone' ? `${where}, alone` : `${where} ${withs}`;
   if (where) return where;
@@ -322,7 +322,7 @@ function drawTicket(x, img, artH) {
     x.score && ['RATING', `${x.score} / 10`],
     x.date && ['DATE', x.date],
     x.number > 0 && ['NO.', `${x.kind} ${x.number} of ${x.dateYear}`],
-    x.place && ['WHERE', { cinema: 'Cinema', home: 'Home', on_the_go: 'On the go' }[x.place]],
+    x.place && ['ON', { cinema: 'Cinema', home_theatre: 'Home theatre', tv_laptop: 'TV / laptop', phone: 'Phone' }[x.place]],
     x.company && ['WITH', { alone: 'Just me', someone: 'Someone', group: 'A group' }[x.company]],
   ].filter(Boolean).slice(0, 6);
   const col = inner / 2;

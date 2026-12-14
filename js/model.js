@@ -112,6 +112,7 @@ export function readTitle(o) {
     wiki: str(o, 'wiki'),
     poster: str(o, 'poster'),
     credit: str(o, 'credit'),
+    cast: strings(o.cast),
     runtime: intOrNull(o, 'runtime'),
     seasons: intOrNull(o, 'seasons'),
     seasonEpisodes: Array.isArray(o.seasonEpisodes) ? o.seasonEpisodes.map((v) => Math.max(0, Math.trunc(Number(v) || 0))) : [],
@@ -214,7 +215,7 @@ export function newTitleJson(t) {
     id: t.id, kind: t.kind, name: t.name,
   };
   setOpt(o, 'year', t.year ?? null);
-  Object.assign(o, { qid: t.qid || '', wiki: t.wiki || '', poster: t.poster || '', credit: t.credit || '' });
+  Object.assign(o, { qid: t.qid || '', wiki: t.wiki || '', poster: t.poster || '', credit: t.credit || '', cast: t.cast || [] });
   setOpt(o, 'runtime', t.runtime ?? null);
   setOpt(o, 'seasons', t.seasons ?? null);
   o.genres = t.genres || [];
@@ -353,20 +354,36 @@ function optKey(v) {
 export const optLabel = (k) => OPT_LABELS[k] || k;
 
 export const ENERGY = ['fresh', 'tired', 'distracted'];
-export const PLACES = [['cinema', 'Cinema'], ['home', 'Home'], ['on_the_go', 'On the go']];
+// How you watched (HowWatched, 0.93.19): Setup, Attention and With, one optional choice each. Keys are frozen.
+export const SETUPS = [['cinema', 'Cinema'], ['home_theatre', 'Home theatre'], ['tv_laptop', 'TV / laptop'], ['phone', 'Phone']];
+export const ATTENTION = [['locked_in', 'Locked in'], ['mostly', 'Mostly'], ['half', 'Half-watching']];
 export const COMPANY = [['alone', 'Alone', 'Alone'], ['someone', 'Someone', 'With someone'], ['group', 'Group', 'With a group']];
-export const WHERE = 'where';
+export const SETUP = 'setup';
+export const FOCUS = 'focus';
 export const WITH = 'with';
+/** 0.93.16–0.93.18's Where (cinema / home / on_the_go): read, never written again. */
+export const WHERE = 'where';
 /** Stored when a choice is cleared on an older watch, so its old detail doesn't show through again. */
 export const NONE = 'none';
 
-/** Where: the new choice if made, else read from the old detailed setup (HowWatched.place). */
+/** Setup: the choice if made, else read from older data (HowWatched.place). */
 export function placeOf(w) {
   const c = w.context || {};
-  if (c[WHERE] != null) return PLACES.some(([k]) => k === c[WHERE]) ? c[WHERE] : null;
+  if (c[SETUP] != null) return SETUPS.some(([k]) => k === c[SETUP]) ? c[SETUP] : null;
+  if (c[WHERE] != null) return { cinema: 'cinema', home: 'tv_laptop', on_the_go: 'phone' }[c[WHERE]] || null;
   if (c.screen === 'cinema' || c.screen === 'imax' || c.place === 'cinema') return 'cinema';
-  if (c.screen === 'phone' || c.place === 'travelling') return 'on_the_go';
-  if (c.screen != null || ['my_room', 'friends_room', 'living_room'].includes(c.place)) return 'home';
+  if (c.screen === 'phone' || c.place === 'travelling') return 'phone';
+  if (c.screen === 'projector') return 'home_theatre';
+  if (c.screen != null || ['my_room', 'friends_room', 'living_room'].includes(c.place)) return 'tv_laptop';
+  return null;
+}
+/** Attention: the choice if made, else the old dimension (HowWatched.attention). */
+export function attentionOf(w) {
+  const c = w.context || {};
+  if (c[FOCUS] != null) return ATTENTION.some(([k]) => k === c[FOCUS]) ? c[FOCUS] : null;
+  if (c.attention === 'uninterrupted') return 'locked_in';
+  if (c.attention === 'few_interruptions' || c.attention === 'people_around') return 'mostly';
+  if (c.attention === 'half_watching') return 'half';
   return null;
 }
 /** With: the new choice if made, else the old company (HowWatched.company). */
@@ -378,11 +395,18 @@ export function companyOf(w) {
   if (['friends', 'family', 'crowd'].includes(c.company)) return 'group';
   return null;
 }
-/** "Cinema · With someone", or '' (HowWatched.line). */
+/** The setup picked most recently on a log, the default for the next new one (HowWatched.lastSetup). */
+export function lastSetup(watches) {
+  const w = watches.filter((x) => x.context && x.context[SETUP] != null && x.context[SETUP] !== NONE)
+    .sort((a, b) => b.createdAt - a.createdAt)[0];
+  return w ? placeOf(w) : null;
+}
+/** "Cinema · Locked in · With someone", or '' (HowWatched.line). */
 export function howLine(w) {
-  const p = PLACES.find(([k]) => k === placeOf(w));
+  const p = SETUPS.find(([k]) => k === placeOf(w));
+  const a = ATTENTION.find(([k]) => k === attentionOf(w));
   const c = COMPANY.find(([k]) => k === companyOf(w));
-  return [p?.[1], c?.[2]].filter(Boolean).join(' · ');
+  return [p?.[1], a?.[1], c?.[2]].filter(Boolean).join(' · ');
 }
 /** An entry's own notes: energy going in, state of mind, a typed "wanted" (TitleScreen.oldNotes). */
 const WANTED = ['something_easy', 'to_think', 'blown_away', 'with_people', 'comfort_rewatch'];

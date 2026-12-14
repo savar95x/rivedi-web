@@ -3,8 +3,8 @@
 // updatedAt, beside the voice memos. Pull what's newer in Drive, merge (last write wins), push what's newer here.
 // The web never deletes a file: deletes travel as tombstones, and the phone tidies memo audio as it always has.
 
-import { CLIENT_ID } from './config.js?v=7';
-import * as Store from './store.js?v=7';
+import { CLIENT_ID } from './config.js?v=8';
+import * as Store from './store.js?v=8';
 
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
