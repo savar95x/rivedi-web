@@ -5,7 +5,7 @@ logging and editing, adding films and shows. Everything comes from and goes to R
 Google Drive (scope `drive.appdata`), the same files the Android app syncs. There is no other server.
 
 Live at **https://apps.savar.is-a.dev/rivedi-web/**: every push to `main` copies the site into the `rivedi-web`
-folder of `savar95x/react-apps` (`.github/workflows/deploy-apps.yml`, secret `API_TOKEN_GITHUB`), as Breathe does.
+folder of `savar95x/react-apps` (`.github/workflows/deploy-apps.yml`, secret `API_TOKEN_GITHUB`) on its `main` branch, which Vercel serves.
 GitHub Pages still serves the old address, https://savar.is-a.dev/rivedi-web/.
 
 - Static files, no build step: `index.html`, `app.css`, `js/*.js` (ES modules). Serve the folder with any static server.
