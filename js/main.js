@@ -1,13 +1,13 @@
-import * as Store from './store.js?v=7';
-import * as Drive from './drive.js?v=7';
-import * as Wiki from './wiki.js?v=7';
-import { CLIENT_ID } from './config.js?v=7';
-import * as Story from './story.js?v=7';
-import * as Voice from './voice.js?v=7';
+import * as Store from './store.js?v=8';
+import * as Drive from './drive.js?v=8';
+import * as Wiki from './wiki.js?v=8';
+import { CLIENT_ID } from './config.js?v=8';
+import * as Story from './story.js?v=8';
+import * as Voice from './voice.js?v=8';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
-  ENERGY, PLACES, COMPANY, WHERE, WITH, NONE, placeOf, companyOf, howLine, notesOf, optLabel,
-} from './model.js?v=7';
+  ENERGY, SETUPS, ATTENTION, COMPANY, SETUP, FOCUS, WITH, NONE, placeOf, attentionOf, companyOf, lastSetup, howLine, notesOf, optLabel,
+} from './model.js?v=8';
 
 // ---------- little helpers ----------
 
@@ -23,6 +23,13 @@ const weekday = (day) => DAYS[(((day + 4) % 7) + 7) % 7];
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 const I = {
+  sort: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M7 12h10M10 17h4"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  bookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6.5 4h11v16.5L12 16.8l-5.5 3.7z"/></svg>',
+  bookmarked: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6.5 4h11v16.5L12 16.8l-5.5 3.7z"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5.5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="18.5" r="1.8"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></svg>',
+  chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
@@ -238,7 +245,7 @@ function diaryList(q) {
   const byRating = prefs.diarySort === 'rating';
   const end = q ? '' : countLine(list.map((w) => Store.title(w.titleId)));
   if (prefs.diaryView === 'gallery') {
-    // Every poster in the sort's order, one wall: no headings, captions or scores (hover or long-press for those).
+    // Every poster in the sort's order, one wall: no headings, captions or scores (right-click or long-press for those).
     const order = byRating ? [...list].sort(byScore) : list;
     return `<div class="wall">${order.map((w) => galleryTile(Store.title(w.titleId), titleHref(w.titleId), `d:${w.id}`)).join('')}</div>${end}`;
   }
@@ -342,6 +349,15 @@ function spotCard() {
   return shell(`<div class="hc-label">${ask}</div><div class="hc-name">${esc(t.name)}</div><div class="hc-meta"><a class="btn primary small" href="#/log/edit/${enc(sp.w.id)}">Rate it</a><span>${ago}</span></div>`, titleHref(t.id), true);
 }
 
+/** The search field with its sort and view button at the far end (0.94.6–7): a plain icon mirroring the glass. */
+function searchBar(placeholder, value, groups) {
+  const opt = (k, v, l) => `<button role="menuitemradio" aria-checked="${prefs[k] === v}" data-act="pref" data-k="${k}" data-v="${v}">${l}${prefs[k] === v ? I.check : ''}</button>`;
+  return `<div class="search">${I.search}<input id="q" type="search" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off" aria-label="${esc(placeholder)}"><kbd>/</kbd>
+    <details class="more sortmenu"><summary class="icon-btn" aria-label="Sort and view" title="Sort and view">${I.sort}</summary>
+      <div class="menu" role="menu">${groups.map(([label, k, opts]) => `<div class="menu-label">${label}</div>${opts.map(([v, l]) => opt(k, v, l)).join('')}`).join('<div class="menu-sep"></div>')}</div>
+    </details></div>`;
+}
+
 function diaryPage() {
   const q = state.diaryQuery;
   const y = new Date().getFullYear();
@@ -361,9 +377,7 @@ function diaryPage() {
   return `<div class="narrow">
     <h1 class="page-title">Diary</h1>${yearLine}
     <div class="tools">
-      <label class="search">${I.search}<input id="q" type="search" placeholder="Search ${plural(Store.diary().length, 'title', 'titles')}" value="${esc(q)}" autocomplete="off"><kbd>/</kbd></label>
-      <div class="seg" data-seg="diarySort">${[['date', 'Date'], ['rating', 'Rating']].map(([v, l]) => `<button class="${prefs.diarySort === v ? 'on' : ''}" data-act="pref" data-k="diarySort" data-v="${v}">${l}</button>`).join('')}</div>
-      <div class="seg" data-seg="diaryView">${[['list', 'List'], ['gallery', 'Gallery']].map(([v, l]) => `<button class="${prefs.diaryView === v ? 'on' : ''}" data-act="pref" data-k="diaryView" data-v="${v}">${l}</button>`).join('')}</div>
+      ${searchBar(`Search ${plural(Store.diary().length, 'title', 'titles')}`, q, [['Sort by', 'diarySort', [['date', 'Date'], ['rating', 'Rating']]], ['View', 'diaryView', [['list', 'List'], ['gallery', 'Gallery']]]])}
     </div>
     <div id="spot">${gallery || q ? '' : spotCard()}</div>
     <div id="list" class="${gallery ? 'is-gallery' : ''}">${diaryList(q)}</div>
@@ -420,19 +434,17 @@ function wlList(q) {
 }
 
 function watchlistPage() {
-  const all = Store.watchlist();
+  // Films | Shows as two tabs with counts (WatchlistScreen, 0.94.9): while searching, the counts are the matches in each.
+  const q = state.wlQuery;
+  const all = Store.watchlist().filter((t) => matches(t, q));
   const nFilms = all.filter((t) => t.kind === 'MOVIE').length;
-  const nShows = all.filter((t) => t.kind === 'TV').length + Store.shelf().length;
-  const count = prefs.wlKind === 'TV' ? nShows : nFilms;
-  const newest = prefs.wlSort !== 'added-old';
+  const nShows = all.filter((t) => t.kind === 'TV').length + Store.shelf().filter((w) => matches(Store.title(w.titleId), q)).length;
   return `<div class="narrow">
     <div class="title-line"><h1 class="page-title">Watchlist</h1><a class="btn tonal small" href="#/tonight" data-act="tonight-open">${I.spark}Tonight</a></div><p class="subline">&nbsp;</p>
-    <div class="tools">
-      <label class="search">${I.search}<input id="q" type="search" placeholder="Search ${plural(count, kind1(prefs.wlKind), kindN(prefs.wlKind))}" value="${esc(state.wlQuery)}" autocomplete="off"><kbd>/</kbd></label>
-      <button class="sortpill" data-act="flip-added" title="${newest ? 'Newest first' : 'Oldest first'}">Added <span class="arrow ${newest ? '' : 'up'}">${I.down}</span></button>
-      <div class="seg" data-seg="wlView">${[['list', 'List'], ['gallery', 'Gallery']].map(([v, l]) => `<button class="${prefs.wlView === v ? 'on' : ''}" data-act="pref" data-k="wlView" data-v="${v}">${l}</button>`).join('')}</div>
+    <div class="tools wl-tools">
+      ${searchBar('Search your watchlist', state.wlQuery, [['Sort by', 'wlSort', [['added', 'Newest added'], ['added-old', 'Oldest added']]], ['View', 'wlView', [['list', 'List'], ['gallery', 'Gallery']]]])}
     </div>
-    <div class="seg kinds" data-seg="wlKind">${[['MOVIE', 'Films', nFilms], ['TV', 'Shows', nShows]].map(([v, l, n]) => `<button class="${prefs.wlKind === v ? 'on' : ''}" data-act="pref" data-k="wlKind" data-v="${v}">${l}<span class="n">${n}</span></button>`).join('')}</div>
+    <div class="wl-tabs" data-seg="wlKind" role="tablist">${[['MOVIE', 'Films', nFilms], ['TV', 'Shows', nShows]].map(([v, l, n]) => `<button role="tab" aria-selected="${prefs.wlKind === v}" class="${prefs.wlKind === v ? 'on' : ''}" data-act="pref" data-k="wlKind" data-v="${v}">${l}<span class="n">${n}</span></button>`).join('')}</div>
     <div id="list" class="${prefs.wlView === 'gallery' ? 'is-gallery' : ''}">${wlList(state.wlQuery)}</div>
   </div>`;
 }
@@ -441,27 +453,116 @@ const kindN = (k) => (k === 'TV' ? 'shows' : 'films');
 
 // ---------- title page ----------
 
-function heroBlock(t, back = true) {
-  const glow = t.glow && t.glow.length ? `background-color:${argb(t.glow[0], 0.9)};` : '';
-  // Shows: "4 seasons · 50m episodes" (TVmaze's average episode), films their running time.
-  const facts = [years(t), t.kind === 'TV' ? (t.seasons ? plural(t.seasons, 'season', 'seasons') : 'Show') : '',
-    t.kind === 'TV' ? (t.runtime ? `${runtime(t.runtime)} episodes` : '') : runtime(t.runtime), t.credit].filter(Boolean);
-  const critics = (t.scores || []).filter((s) => s.value).map((s) => `<span class="chip">${esc(s.source)}<b>${esc(s.value)}${s.source === 'Metacritic' ? '' : ''}</b></span>`);
-  // Wikidata's fine genres ("comedy drama film") folded into plain ones (Genres.of), as the app shows them.
-  const genres = genresOf(t).slice(0, 4).map((g) => `<span class="chip">${esc(g)}</span>`);
-  return `${back ? `<a class="back" href="#/diary" data-act="back">${I.back}Back</a>` : ''}
-  <section class="hero">
-    <div class="bg"><div class="back-art" style="${glow}${t.poster ? `background-image:url('${cssUrl(t.poster)}')` : ''}"></div></div>
-    <div class="hero-in">
-      ${posterBox(t)}
-      <div>
-        <h1>${esc(t.name)}</h1>
-        <div class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join('')}</div>
-        ${genres.length || critics.length ? `<div class="chips">${genres.join('')}${critics.join('')}${t.trailer ? `<a class="chip" href="https://www.youtube.com/watch?v=${esc(enc(t.trailer))}" target="_blank" rel="noopener">Trailer ↗</a>` : ''}</div>` : (t.trailer ? `<div class="chips"><a class="chip" href="https://www.youtube.com/watch?v=${esc(enc(t.trailer))}" target="_blank" rel="noopener">Trailer ↗</a></div>` : '')}
-        <div class="actions" id="actions"></div>
-      </div>
-    </div>
+// The poster on stage (TitleScreen.StageHero, 0.94): one centred column, the poster's colour as a soft wash behind
+// it that's gone by the ratings, then the genres in spaced caps, the name in the serif and the date line.
+
+const DAY_LONG = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
+/** "1 Apr 2011", "Apr 2011" or "2011" from the release date; else the year (TitlePage.date). */
+function releaseText(t) {
+  const r = t.released || '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(r)) return DAY_LONG(r);
+  if (/^\d{4}-\d{2}$/.test(r)) { const [y, m] = r.split('-').map(Number); return `${MONTHS[m - 1]} ${y}`; }
+  if (/^\d{4}$/.test(r)) return r;
+  return t.year != null ? String(t.year) : '';
+}
+/** Films "23 May 1980 · 2h 24m"; shows "2010 – 2017 · 4 seasons · 1h 28m episodes" (TitlePage.dateLine). */
+function dateLine(t) {
+  if (t.kind === 'TV') {
+    const y = parseInt((t.released || '').slice(0, 4), 10) || t.year;
+    const n = t.seasons || (t.seasonEpisodes || []).length || 0;
+    return [y ? years({ ...t, year: y }) : '', n ? plural(n, 'season', 'seasons') : '', t.runtime ? `${runtime(t.runtime)} episodes` : ''].filter(Boolean);
+  }
+  return [releaseText(t), runtime(t.runtime)].filter(Boolean);
+}
+/** Tomatoes · Metacritic, only the ones there are (TitlePage.ratings; IMDb's ratings file is the phone's alone). */
+function ratingsOf(t) {
+  const by = (src) => (t.scores || []).find((x) => x.source === src && x.value);
+  return [['Tomatoes', by('Rotten Tomatoes'), 'Rotten Tomatoes'], ['Metacritic', by('Metacritic'), 'Metacritic']]
+    .filter(([, v]) => v).map(([label, v, src]) => [label, v.value, src]);
+}
+const google = (q) => `https://www.google.com/search?q=${enc(q)}`;
+
+// The poster's colours (Glow.kt): the phone stores them on the title; for one it hasn't seen yet, they're read here
+// from the poster itself, once, and kept in this browser only (never written to the title).
+const glowCache = new Map(Object.entries(JSON.parse(localStorage.getItem('rivedi.glow') || '{}')));
+function toneGlow(r, g, b) {
+  // Never neon, bright enough to read as light (Glow.tone).
+  const max = Math.max(r, g, b) / 255, min = Math.min(r, g, b) / 255;
+  let l = (max + min) / 2;
+  let sat = max === min ? 0 : (max - min) / (1 - Math.abs(2 * l - 1));
+  let h = 0;
+  if (max !== min) {
+    const d = max - min; const R = r / 255, G = g / 255, B = b / 255;
+    h = max === R ? ((G - B) / d) % 6 : max === G ? (B - R) / d + 2 : (R - G) / d + 4;
+    h *= 60; if (h < 0) h += 360;
+  }
+  sat = Math.min(sat, 0.6); l = Math.min(Math.max(l, 0.42), 0.62);
+  const c = (1 - Math.abs(2 * l - 1)) * sat, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = l - c / 2;
+  const [r1, g1, b1] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return (255 << 24) | (Math.round((r1 + m) * 255) << 16) | (Math.round((g1 + m) * 255) << 8) | Math.round((b1 + m) * 255);
+}
+function glowOf(t, then) {
+  if (t.glow && t.glow.length) return t.glow;
+  if (!t.poster) return [];
+  const hit = glowCache.get(t.poster);
+  if (hit) return hit;
+  if (then) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas'); c.width = 12; c.height = 18;
+        const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 12, 18);
+        const d = x.getImageData(0, 0, 12, 18).data;
+        // The most colourful of the top half and the bottom half: the two colours the phone keeps.
+        const best = (from, to) => { let pick = null, score = -1;
+          for (let i = from * 48; i < to * 48; i += 4) { const r = d[i], g = d[i + 1], b = d[i + 2]; const v = Math.max(r, g, b) - Math.min(r, g, b) + (r + g + b) / 12; if (v > score) { score = v; pick = [r, g, b]; } }
+          return pick; };
+        const out = [best(0, 9), best(9, 18)].filter(Boolean).map(([r, g, b]) => toneGlow(r, g, b));
+        glowCache.set(t.poster, out);
+        localStorage.setItem('rivedi.glow', JSON.stringify(Object.fromEntries([...glowCache].slice(-300))));
+        then(out);
+      } catch { /* a poster without CORS: no glow */ }
+    };
+    img.src = t.poster;
+  }
+  return [];
+}
+const glowVars = (g) => (g.length ? `--g1:${argb(g[0], 1)};--g2:${argb(g[1] ?? g[0], 1)}` : '');
+
+function stageHero(t) {
+  const genres = genresOf(t).slice(0, 3);
+  const line = dateLine(t);
+  const g = glowOf(t, (c) => { const el = document.querySelector(`.stage[data-id="${CSS.escape(t.id)}"]`); if (el) { el.setAttribute('style', glowVars(c)); el.classList.add('lit'); } });
+  return `<section class="stage ${g.length ? 'lit' : ''}" data-id="${esc(t.id)}" style="${glowVars(g)}">
+    <div class="stage-glow" aria-hidden="true"></div>
+    ${posterBox(t)}
+    ${genres.length ? `<div class="stage-genres">${esc(genres.join(' · '))}</div>` : '<div class="stage-gap"></div>'}
+    <h1 class="stage-name">${esc(t.name)}</h1>
+    ${line.length ? `<div class="dateline">${line.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
   </section>`;
+}
+function ratingsStrip(t) {
+  const r = ratingsOf(t);
+  if (!r.length) return '';
+  return `<div class="ratings">${r.map(([label, value, src]) => `<a href="${google([t.name, t.year, src].filter(Boolean).join(' '))}" target="_blank" rel="noopener" title="Search ${esc(src)}"><b>${esc(value)}</b><span>${esc(label)}</span></a>`).join('')}</div>`;
+}
+/** The top bar of a title: back; the watchlist bookmark and ⋮ (TitleBar). */
+function titleBar(t, ws) {
+  const onList = t.watchlistAt != null;
+  const items = [
+    t.trailer ? `<a href="https://www.youtube.com/watch?v=${esc(enc(t.trailer))}" target="_blank" rel="noopener">Trailer</a>` : '',
+    onList ? `<button data-act="pin" data-id="${esc(t.id)}">${t.pinnedAt != null ? 'Unpin' : 'Pin to the top'}</button>` : '',
+    t.wiki ? `<a href="https://en.wikipedia.org/wiki/${esc(enc(t.wiki.replace(/ /g, '_')))}" target="_blank" rel="noopener">Open on Wikipedia</a>` : '',
+    ws.find((w) => !w.watching) ? `<a href="#/story/${enc(ws.find((w) => !w.watching).id)}">Share to story</a>` : '',
+  ].filter(Boolean);
+  return `<div class="title-bar">
+    <a class="icon-btn" href="#/diary" data-act="back" aria-label="Back">${I.back}</a>
+    <span class="grow"></span>
+    <button class="icon-btn ${onList ? 'on' : ''}" data-act="${onList ? 'unlist' : 'list'}" data-id="${esc(t.id)}" aria-label="${onList ? 'Remove from watchlist' : 'Add to watchlist'}" title="${onList ? 'On your watchlist' : 'Add to watchlist'}">${onList ? I.bookmarked : I.bookmark}</button>
+    ${items.length ? `<details class="more"><summary class="icon-btn" aria-label="More">${I.more}</summary><div class="menu">${items.join('')}</div></details>` : ''}
+  </div>`;
 }
 
 const clock = (ms) => { const s2 = Math.round(ms / 1000); return `${Math.floor(s2 / 60)}:${String(s2 % 60).padStart(2, '0')}`; };
@@ -509,26 +610,90 @@ function watchCard(t, w) {
   </div>`;
 }
 
+/** "On your watchlist since 3 March · 9 months" (Fmt.waiting). */
+function waitingText(at) {
+  const d = new Date(at); const now = new Date();
+  const day = Math.floor((at - d.getTimezoneOffset() * 60000) / 864e5);
+  const since = day === today() ? 'today' : day === today() - 1 ? 'yesterday'
+    : `${d.getDate()} ${MONTHS_LONG[d.getMonth()]}${d.getFullYear() === now.getFullYear() ? '' : ` ${d.getFullYear()}`}`;
+  const months = (now.getFullYear() - d.getFullYear()) * 12 + now.getMonth() - d.getMonth() - (now.getDate() < d.getDate() ? 1 : 0);
+  const wait = months >= 24 ? ` · ${Math.floor(months / 12)} years` : months >= 12 ? ` · a year${months >= 18 ? ' and a half' : ''}` : months >= 2 ? ` · ${months} months` : months === 1 ? ' · a month' : '';
+  return `On your watchlist since ${since}${wait}`;
+}
+/** When a watch was, for its card or row: "Fri 11 Dec 2026", "Watching since …", the part of a show, Rewatch (entryDate). */
+function entryDate(t, w) {
+  const date = w.watching && w.stoppedAt != null ? `Stopped at ${progressLabel(progress(w))}`
+    : w.watching ? `Watching since ${whenText(w)}` : whenText(w, true);
+  return [date, t.kind === 'TV' ? part(w, t) : '', isRewatch(w) ? 'Rewatch' : ''].filter(Boolean).join(' · ');
+}
+const firstLine = (w) => (w.why || w.thoughts || w.memos.map((m) => m.transcript).find(Boolean) || '').split('\n').map((x) => x.trim()).find(Boolean) || '';
+
+function latestEntry(t, w) {
+  const said = (w.why || w.thoughts || '').trim();
+  return `<div class="entry-card">
+    <a class="cover" href="#/entry/${enc(w.id)}" aria-label="Open this entry"></a>
+    <div class="entry-head">${pill(Store.headline(w))}<span class="when">${esc(entryDate(t, w))}</span>
+      ${w.watching ? '' : `<a class="round" href="#/story/${enc(w.id)}" aria-label="Share to story" title="Share to story">${I.share}</a>`}</div>
+    ${said ? `<p class="said">${esc(said)}</p>` : ''}
+    ${w.memos.length ? `<div class="memos">${w.memos.map((m, i) => memoHtml(m, `${w.id}-${i}`)).join('')}</div>` : ''}
+  </div>`;
+}
+function entryRow(t, w) {
+  const line = firstLine(w);
+  return `<a class="entry-row" href="#/entry/${enc(w.id)}">${pill(Store.headline(w))}<span class="body"><span class="when">${esc(entryDate(t, w))}</span>${line ? `<span class="line">${esc(line)}</span>` : ''}</span><span class="chev">${I.chev}</span></a>`;
+}
+const spacedCaps = (text) => `<div class="caps">${esc(text)}</div>`;
+
 function titlePage(id) {
   const t = Store.title(id);
   if (!t) return `<div class="empty"><div class="serif">Not in your journal</div>It may have been removed on another device. <a href="#/diary" style="color:var(--accent-text)">Back to the Diary</a></div>`;
-  const ws = Store.watchesOf(t.id);
-  const loose = t.lines.filter((l) => !l.watchId || !ws.some((w) => w.id === l.watchId));
-  const onList = t.watchlistAt != null;
-  const html = `${heroBlock(t)}
-    <div class="narrow">
-      ${ws.length ? `<div class="section"><div class="group-title">${ws.length === 1 ? 'Your watch' : `Your ${ws.length} watches`}</div><div class="group">${ws.map((w) => watchCard(t, w)).join('')}</div></div>` : ''}
-      ${loose.length ? `<div class="section"><div class="group-title">Lines</div><div class="group">${loose.map((l) => `<div class="card"><p class="quote">“${esc(l.text)}”</p>${l.who ? `<div class="who">— ${esc(l.who)}</div>` : ''}</div>`).join('')}</div></div>` : ''}
-      ${!ws.length && !loose.length ? `<p class="quiet" style="padding:24px var(--inset)">${onList ? `On your watchlist since ${(() => { const d = new Date(t.watchlistAt); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; })()}.` : 'Not watched yet.'}</p>` : ''}
-    </div>`;
-  const watching = t.kind === 'TV' ? ws.find((w) => w.watching && w.stoppedAt == null) : null;
-  const actions = `${t.kind === 'TV' && !watching ? `<button class="btn tonal" data-act="start-watching" data-id="${esc(t.id)}">Start watching</button>` : ''}
-    <a class="btn primary" href="#/log/new/${enc(t.id)}">${ws.some((w) => !w.watching) ? 'Log again' : 'Log it'}</a>
-    ${ws.find((w) => !w.watching) ? `<a class="btn tonal" href="#/story/${enc(ws.find((w) => !w.watching).id)}">Story</a>` : ''}
-    ${onList ? `<button class="btn tonal" data-act="pin" data-id="${esc(t.id)}">${t.pinnedAt != null ? 'Unpin' : 'Pin to top'}</button>
-      <button class="btn text" data-act="unlist" data-id="${esc(t.id)}">Remove from watchlist</button>`
-    : `<button class="btn tonal" data-act="list" data-id="${esc(t.id)}">Add to watchlist</button>`}`;
-  return html.replace('<div class="actions" id="actions"></div>', `<div class="actions" id="actions">${actions}</div>`);
+  const ws = Store.watchesOf(t.id).slice().sort((a, b) => b.day - a.day || b.createdAt - a.createdAt);
+  const onShelf = t.kind === 'TV' ? ws.find((w) => w.watching && w.stoppedAt == null) : null;
+  const finished = ws.some((w) => !w.watching);
+  const all = state.allEntries === t.id;
+  const shown = all ? ws : ws.slice(0, 3);
+  const cast = (t.cast || []).slice(0, 3);
+  const credit = (t.credit || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const creditHtml = credit.map((n) => `<a href="${google(n)}" target="_blank" rel="noopener">${esc(n)}</a>`)
+    .reduce((acc, x, i, arr) => acc + (i === 0 ? '' : i === arr.length - 1 ? ' and ' : ', ') + x, '');
+  const lines = t.lines.slice().reverse();
+  return `<div class="title-page">
+    ${titleBar(t, ws)}
+    ${stageHero(t)}
+    <div class="stage-body">
+      ${ratingsStrip(t)}
+      <div class="primary-action ${ratingsOf(t).length ? '' : 'no-ratings'}">
+        <a class="btn primary big" href="#/log/new/${enc(t.id)}">${ws.length ? I.replay : I.edit}${ws.length ? 'Log again' : 'Log it'}</a>
+        ${t.kind === 'TV' && (onShelf || !finished) ? (onShelf
+    ? `<button class="btn tonal big" data-act="plus-one" data-id="${esc(onShelf.id)}">${I.plus}1 episode</button>
+        <div class="pa-row"><span>Watching · ${esc(progressLabel(progress(onShelf)))}</span><a href="#/log/finish/${enc(onShelf.id)}">Finished it</a><button data-act="stop-watching" data-id="${esc(onShelf.id)}">Stop watching</button></div>`
+    : `<button class="btn tonal big" data-act="start-watching" data-id="${esc(t.id)}">${I.tv}Start watching</button>`) : ''}
+        ${t.watchlistAt != null ? `<p class="waiting">${esc(waitingText(t.watchlistAt))}</p>` : ''}
+      </div>
+      ${ws.length ? `<section>${spacedCaps(`Your entries · ${ws.length}`)}
+        ${shown.map((w, i) => (i === 0 ? latestEntry(t, w) : entryRow(t, w))).join('')}
+        ${ws.length > 3 && !all ? `<button class="btn text show-all" data-act="all-entries" data-id="${esc(t.id)}">Show all ${ws.length}</button>` : ''}
+      </section>` : ''}
+      ${lines.length ? `<section>${spacedCaps(lines.length === 1 ? 'A line you kept' : `Lines you kept · ${lines.length}`)}
+        <div class="plain">${lines.map((l) => `<div class="plain-row"><span class="quote">“${esc(l.text)}”</span>${l.who || l.note ? `<span class="sub">${esc([l.who ? `— ${l.who}` : '', l.note].filter(Boolean).join(' · '))}</span>` : ''}</div>`).join('')}</div>
+      </section>` : ''}
+      ${cast.length || credit.length ? `<section>${cast.length ? `${spacedCaps('Starring')}<div class="plain">${cast.map((n) => `<a class="plain-row" href="${google(n)}" target="_blank" rel="noopener">${esc(n)}</a>`).join('')}</div>` : ''}
+        ${credit.length ? `<p class="credit ${cast.length ? '' : 'alone'}">${t.kind === 'TV' ? 'Created by' : 'Directed by'} ${creditHtml}</p>` : ''}
+      </section>` : ''}
+      <a class="google-pill" href="${google([t.name, t.year, t.kind === 'TV' ? 'TV series' : ''].filter(Boolean).join(' '))}" target="_blank" rel="noopener">${I.search}Search on Google</a>
+    </div>
+  </div>`;
+}
+
+/** One entry on its own page (EntryPage, 0.94): the whole watch card. */
+function entryPage(id) {
+  const w = Store.watch(id);
+  const t = w && Store.title(w.titleId);
+  if (!w || !t) return '<div class="empty">This watch isn’t in your journal any more.</div>';
+  return `<div class="narrow entry-page">
+    <div class="small-bar"><a class="icon-btn" href="${titleHref(t.id)}" data-act="back" aria-label="Back">${I.back}</a><h1>${esc(t.name)}</h1></div>
+    <div class="group">${watchCard(t, w)}</div>
+  </div>`;
 }
 
 // ---------- the story card (StorySheet.kt) ----------
@@ -932,9 +1097,17 @@ function newPage(id) {
     });
     return '<div class="spinner" style="margin-top:120px"></div>';
   }
-  return heroBlock({ ...d, lines: [] }).replace('<div class="actions" id="actions"></div>', `<div class="actions" id="actions">
-    <a class="btn primary" href="#/log/new/${enc(id)}">Log it</a>
-    <button class="btn tonal" data-act="add-list" data-id="${esc(id)}">Add to watchlist</button></div>`);
+  return `<div class="title-page">
+    <div class="title-bar"><a class="icon-btn" href="#/add" data-act="back" aria-label="Back">${I.back}</a></div>
+    ${stageHero({ ...d, id, lines: [] })}
+    <div class="stage-body">
+      ${ratingsStrip(d)}
+      <div class="primary-action ${ratingsOf(d).length ? '' : 'no-ratings'}">
+        <a class="btn primary big" href="#/log/new/${enc(id)}">${I.edit}Log it</a>
+        <button class="btn tonal big" data-act="add-list" data-id="${esc(id)}">${I.bookmark}Add to watchlist</button>
+      </div>
+    </div>
+  </div>`;
 }
 
 // ---------- the log ----------
@@ -960,9 +1133,12 @@ function newForm(titleId, w) {
     mood: w?.mood || '',
     why: w?.why || '',
     energy: w?.energy || '',
-    place: w ? placeOf(w) : null,
+    // A new log starts on the setup you picked last (0.93.19).
+    place: w ? placeOf(w) : lastSetup([...Store.diary(), ...Store.shelf()]),
+    focus: w ? attentionOf(w) : null,
     company: w ? companyOf(w) : null,
     placeTouched: false,
+    focusTouched: false,
     companyTouched: false,
     revealed: new Set(),
     newMemos: new Map(),
@@ -1010,7 +1186,7 @@ function rateField(axis, f) {
     <div class="rate-head"><span class="lab">${esc(label)}</span>${set ? `<span class="num">${scoreText(v)}</span>` : ''}</div>
     ${set ? `<div class="rate">
       <button class="round" data-act="score-step" data-axis="${esc(axis)}" data-d="-1" aria-label="A tenth less" ${v <= 10 ? 'disabled' : ''}>−</button>
-      <input type="range" min="10" max="100" step="5" value="${v}" data-score="${esc(axis)}" aria-label="${esc(label)}" aria-valuetext="${scoreText(v)}">
+      <input type="range" min="10" max="100" step="5" value="${v}" style="--p:${((v - 10) / 90) * 100}%" data-score="${esc(axis)}" aria-label="${esc(label)}" aria-valuetext="${scoreText(v)}">
       <button class="round" data-act="score-step" data-axis="${esc(axis)}" data-d="1" aria-label="A tenth more" ${v >= 100 ? 'disabled' : ''}>+</button>
     </div>
     <div class="ladder">${esc(nearest(axis, v, f.id))}</div>
@@ -1087,7 +1263,8 @@ function logPage() {
     <div class="fields">
       <div class="field">
         ${oneTap('Energy', 'energy', ENERGY.map((k) => [k, optLabel(k)]), f.energy || null)}
-        ${oneTap('Where', 'place', PLACES, f.place)}
+        ${oneTap('Setup', 'place', SETUPS, f.place)}
+        ${oneTap('Attention', 'focus', ATTENTION, f.focus)}
         ${oneTap('With', 'company', COMPANY.map(([k, l]) => [k, l]), f.company)}
       </div>
     </div>
@@ -1209,7 +1386,7 @@ window.addEventListener('hashchange', () => { if (talking) stopTalk(); });
 
 /** What the log holds, to tell whether anything changed since it opened. */
 const formShape = (f) => JSON.stringify([f.precision, f.date, f.year, f.backfill, f.whole, f.seasons, f.scores, f.thoughts.trim(), f.mood.trim(), f.why.trim(),
-  f.energy, f.place, f.company, f.memos.map((m) => m.file), f.spokenLines]);
+  f.energy, f.place, f.focus, f.company, f.memos.map((m) => m.file), f.spokenLines]);
 const formChanged = () => !!form && form.shape !== formShape(form);
 
 function showKeys() {
@@ -1271,14 +1448,16 @@ function saveLog() {
     energy: f.energy || '',
     backfill: f.backfill,
   };
-  // Where / With: a new watch stores only what was picked; an edit stores what changed (clearing one an older
+  // Setup / Attention / With: a new watch stores only what was picked; an edit stores what changed (clearing one an older
   // watch read from its old setup stores "none", so that doesn't show through again).
   const context = {};
-  if (f.place != null || f.placeTouched) context[WHERE] = f.place ?? NONE;
+  if (f.place != null || f.placeTouched) context[SETUP] = f.place ?? NONE;
+  if (f.focus != null || f.focusTouched) context[FOCUS] = f.focus ?? NONE;
   if (f.company != null || f.companyTouched) context[WITH] = f.company ?? NONE;
   if (f.id) {
     const was = Store.watch(f.id);
-    if (was && !f.placeTouched && placeOf(was) === f.place) delete context[WHERE];
+    if (was && !f.placeTouched && placeOf(was) === f.place) delete context[SETUP];
+    if (was && !f.focusTouched && attentionOf(was) === f.focus) delete context[FOCUS];
     if (was && !f.companyTouched && companyOf(was) === f.company) delete context[WITH];
   }
   if (Object.keys(context).length) edit.context = context;
@@ -1339,6 +1518,13 @@ function render() {
       if (t) title = `${t.name} · Rivedi`;
       break;
     }
+    case 'entry': {
+      content = entryPage(r.a);
+      const w = Store.watch(r.a);
+      const t = w && Store.title(w.titleId);
+      if (t) title = `${t.name} · Rivedi`;
+      break;
+    }
     case 'add': content = addPage(); title = 'Add · Rivedi'; break;
     case 'story': content = storyPage(r.a); title = 'Story · Rivedi'; break;
     case 'tonight': tab = 'watchlist'; content = tonightPage(); title = 'Tonight · Rivedi'; break;
@@ -1373,10 +1559,12 @@ function render() {
   state.lastRoute = state.lastRoute || '';
   const key = location.hash;
   const entering = state.lastRoute !== key;
-  if (entering) window.scrollTo(0, 0); else window.scrollTo(0, y);
+  // Lists keep their place when you come back to them; everything else opens at its top (0.94.7).
+  if (entering) window.scrollTo(0, ['diary', 'watchlist'].includes(r.name) || r.name === '' ? (scrollAt.get(key) || 0) : 0); else window.scrollTo(0, y);
   state.lastRoute = key;
   slideSegs();
   if (entering || state.animateNext) enter(document.querySelector('main'));
+  document.querySelector('main')?.classList.toggle('flown', !!state.flying);
   state.animateNext = false;
   if (r.name === 'story') drawStory();
   if (r.name === 'tonight') placeStage(false);
@@ -1437,16 +1625,20 @@ function slideSegs() {
   });
 }
 window.addEventListener('resize', () => { segAt.clear(); slideSegs(); });
+// A ⋮ or sort menu closes on a click anywhere else, or Escape.
+document.addEventListener('click', (ev) => {
+  document.querySelectorAll('details.more[open]').forEach((d) => { if (!d.contains(ev.target) || ev.target.closest('.menu a, .menu button')) d.open = false; });
+});
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') document.querySelectorAll('details.more[open]').forEach((d) => { d.open = false; }); });
 document.fonts?.ready.then(() => { segAt.clear(); slideSegs(); });
 
 // ---------- the long-press window (app 0.93.11, Peek.kt) ----------
 //
 // The poster (or row) stays where it is and lifts a little, with a cream outline and its own glow; everything else
-// blurs and darkens; a window opens above or below it with the details and three buttons. In the Gallery it opens
-// when you rest the pointer on a poster; anywhere, a right-click or a long-press opens it and keeps it open.
+// blurs and darkens; a window opens above or below it with the details and three buttons. It opens only on a
+// right-click or a long-press (never on hover), and stays open until you click away, scroll or press Escape.
 
 let peek = null;
-let lastPeekClosed = 0;
 
 /** Watched before? Films: any earlier watch. Shows: an earlier watch of the same season(s) (Store.isRewatch). */
 const coversSame = (a, b) => (a.whole && b.whole) || (a.whole ? b.seasons.length > 0 : b.whole ? a.seasons.length > 0 : a.seasons.some((s) => b.seasons.includes(s)));
@@ -1531,7 +1723,7 @@ function peekContent(key) {
   return null;
 }
 
-function openPeek(el, key, { sticky = false } = {}) {
+function openPeek(el, key) {
   closePeek(true);
   const c = peekContent(key);
   if (!c) return;
@@ -1550,26 +1742,39 @@ function openPeek(el, key, { sticky = false } = {}) {
   Object.assign(lift.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
   lift.querySelectorAll('img').forEach((i) => i.classList.add('in'));
 
-  const below = r.top + r.height / 2 < window.innerHeight / 2;
+  // A Diary row gets the action pill (0.94.1): it already shows the name, date and score. Other rows get a compact
+  // window with one line of what the row doesn't show; posters get the full window.
+  const pillMode = !poster && key[0] === 'd';
+  const compact = !poster && !pillMode;
   const win = document.createElement('div');
-  win.className = `peek-win ${below ? 'below' : 'above'}`;
-  win.innerHTML = `<div class="pk-name">${esc(c.name)}</div>${c.meta ? `<div class="pk-meta">${esc(c.meta)}</div>` : ''}
-    ${c.yours ? `<div class="pk-yours">${c.yours}</div>` : ''}
+  if (pillMode) {
+    win.innerHTML = `<div class="pk-actions">${c.actions.map((a, i) => `<button class="pk-btn ${a.style || ''}" data-i="${i}">${a.icon}<span>${esc(a.label)}</span></button>`).join('')}</div>`;
+  } else {
+    win.innerHTML = `${compact ? '' : `<div class="pk-name">${esc(c.name)}</div>`}${c.meta ? `<div class="pk-meta">${esc(c.meta)}</div>` : ''}
+    ${c.yours && !compact ? `<div class="pk-yours">${c.yours}</div>` : ''}
     <div class="pk-actions">${c.actions.map((a, i) => `<button class="pk-btn ${a.style || ''}" data-i="${i}">${a.icon}<span>${esc(a.label)}</span></button>`).join('')}</div>`;
+  }
 
   layer.innerHTML = '<div class="peek-back"></div>';
   layer.append(lift, win);
   document.body.appendChild(layer);
 
+  win.className = `peek-win${pillMode ? ' actpill' : compact ? ' compact' : ''}`;
   const width = Math.min(440, window.innerWidth - 32);
-  win.style.width = `${width}px`;
-  win.style.left = `${Math.max(16, Math.min(r.left + r.width / 2 - width / 2, window.innerWidth - width - 16))}px`;
+  if (!pillMode) win.style.width = `${width}px`;
+  const w0 = pillMode ? win.offsetWidth : width;
+  win.style.left = `${Math.max(16, Math.min(r.left + r.width / 2 - w0 / 2, window.innerWidth - w0 - 16))}px`;
   const h = win.offsetHeight;
-  const top = below ? r.bottom + 14 : r.top - 14 - h;
+  // Posters: above the pressed one in the lower half of the screen, else below. The pill: above, unless there's no room.
+  const barBottom = document.querySelector('.bar')?.getBoundingClientRect().bottom ?? 0;
+  const below = pillMode ? r.top - 10 - h < barBottom + 8 : r.top + r.height / 2 < window.innerHeight / 2;
+  win.className = `peek-win ${below ? 'below' : 'above'}${pillMode ? ' actpill' : compact ? ' compact' : ''}`;
+  const gap = pillMode ? 10 : 14;
+  const top = below ? r.bottom + gap : r.top - gap - h;
   win.style.top = `${Math.max(16, Math.min(top, window.innerHeight - h - 16))}px`;
 
   const openedAt = Date.now();
-  peek = { layer, lift, sticky, key, leaveTimer: null };
+  peek = { layer, lift, key };
   requestAnimationFrame(() => layer.classList.add('open'));
 
   win.addEventListener('click', (ev) => {
@@ -1594,73 +1799,22 @@ function openPeek(el, key, { sticky = false } = {}) {
   });
   layer.querySelector('.peek-back').addEventListener('click', () => closePeek());
   layer.addEventListener('contextmenu', (ev) => { ev.preventDefault(); closePeek(); });
-  if (!sticky) {
-    const stay = () => { clearTimeout(peek?.leaveTimer); };
-    const leave = () => { if (peek) { clearTimeout(peek.leaveTimer); peek.leaveTimer = setTimeout(() => closePeek(), 160); } };
-    lift.addEventListener('pointerenter', stay);
-    win.addEventListener('pointerenter', stay);
-    lift.addEventListener('pointerleave', leave);
-    win.addEventListener('pointerleave', leave);
-  }
 }
 
 function closePeek(now = false) {
   if (!peek) return;
   const { layer } = peek;
-  clearTimeout(peek.leaveTimer);
   peek = null;
-  lastPeekClosed = Date.now();
   if (now || !motionOK()) { layer.remove(); return; }
   layer.classList.remove('open');
   setTimeout(() => layer.remove(), 220);
 }
 
-// Hover intent, the way production apps do it (jQuery's hoverIntent, Netflix's rows, macOS tooltips): passing over
-// a poster does nothing. The window opens only once the pointer has come to rest on one: it has to stay within a few
-// pixels for a while, and moving resets the wait. Nothing opens while the page scrolls or just after, or when the
-// window isn't focused. Once one has been open, the next poster you rest on opens a little sooner (skimming the wall).
-const INTENT = { rest: 650, restWarm: 350, slop: 6, warmFor: 1200, afterScroll: 400 };
-let intent = null; // { tile, x, y, timer }
-let lastScroll = 0;
-
-function armIntent(tile, x, y) {
-  clearTimeout(intent?.timer);
-  const warm = Date.now() - lastPeekClosed < INTENT.warmFor;
-  const wait = warm ? INTENT.restWarm : INTENT.rest;
-  intent = { tile, x, y, timer: setTimeout(() => {
-    const ok = intent && intent.tile === tile && tile.isConnected && tile.matches(':hover') && !peek
-      && document.hasFocus() && Date.now() - lastScroll > INTENT.afterScroll;
-    if (ok) openPeek(tile, tile.dataset.peek);
-    intent = null;
-  }, wait) };
-}
-function dropIntent() {
-  clearTimeout(intent?.timer);
-  intent = null;
-}
-
-document.addEventListener('pointermove', (ev) => {
-  if (ev.pointerType !== 'mouse' || peek || ev.buttons) { if (ev.buttons) dropIntent(); return; }
-  const tile = ev.target.closest('.gtile[data-peek]');
-  if (!tile) { if (intent) dropIntent(); return; }
-  // Still moving: start the wait again from here. At rest (within a few pixels): let it run.
-  if (!intent || intent.tile !== tile || Math.hypot(ev.clientX - intent.x, ev.clientY - intent.y) > INTENT.slop) {
-    armIntent(tile, ev.clientX, ev.clientY);
-  }
-}, { passive: true });
-document.addEventListener('pointerout', (ev) => {
-  const tile = ev.target.closest('.gtile');
-  if (tile && !tile.contains(ev.relatedTarget) && intent?.tile === tile) dropIntent();
-});
-document.addEventListener('pointerdown', dropIntent, true);
-window.addEventListener('scroll', () => { lastScroll = Date.now(); dropIntent(); }, { passive: true });
-window.addEventListener('blur', dropIntent);
 document.addEventListener('contextmenu', (ev) => {
   const el = ev.target.closest('[data-peek]');
   if (!el || ev.shiftKey) return; // Shift + right-click keeps the browser's own menu
   ev.preventDefault();
-  dropIntent();
-  openPeek(el, el.dataset.peek, { sticky: true });
+  openPeek(el, el.dataset.peek);
 });
 window.addEventListener('scroll', () => { if (peek) closePeek(); }, { passive: true });
 window.addEventListener('resize', () => closePeek(true));
@@ -1673,6 +1827,11 @@ function renderList() {
   const box = document.getElementById('list');
   if (!box) return;
   box.innerHTML = r.name === 'watchlist' ? wlList(state.wlQuery) : diaryList(state.diaryQuery);
+  if (r.name === 'watchlist') {
+    // The tab counts follow the search.
+    const fresh = new DOMParser().parseFromString(watchlistPage(), 'text/html');
+    fresh.querySelectorAll('.wl-tabs .n').forEach((n, i) => { const el = document.querySelectorAll('.wl-tabs .n')[i]; if (el) el.textContent = n.textContent; });
+  }
   const spot = document.getElementById('spot');
   if (spot) spot.innerHTML = state.diaryQuery || prefs.diaryView === 'gallery' ? '' : spotCard();
 }
@@ -1786,6 +1945,10 @@ const actions = {
     const id = Store.startWatching(el.dataset.id);
     const w = id && Store.watch(id);
     if (w) toast(`Watching · ${progressLabel(progress(w))}`);
+  },
+  'all-entries'(el) {
+    state.allEntries = el.dataset.id;
+    render();
   },
   'plus-one'(el) {
     const r = Store.plusOne(el.dataset.id);
@@ -1949,6 +2112,7 @@ const actions = {
     const v = el.dataset.v;
     form[k] = form[k] === v ? (k === 'energy' ? '' : null) : v;
     if (k === 'place') form.placeTouched = true;
+    if (k === 'focus') form.focusTouched = true;
     if (k === 'company') form.companyTouched = true;
     el.parentElement.querySelectorAll('button').forEach((b) => {
       const on = b.dataset.v === form[k];
@@ -1984,6 +2148,7 @@ function updateRate(axis) {
   num.classList.add('bump');
   const range = box.querySelector('input[type=range]');
   range.value = v;
+  range.style.setProperty('--p', `${((v - 10) / 90) * 100}%`);
   range.setAttribute('aria-valuetext', scoreText(v));
   box.querySelector('[data-d="-1"]').disabled = v <= 10;
   box.querySelector('[data-d="1"]').disabled = v >= 100;
@@ -2070,7 +2235,50 @@ document.addEventListener('keydown', (ev) => {
 });
 
 let navCount = 1;
-window.addEventListener('hashchange', () => { navCount++; menuOpen = false; render(); });
+const scrollAt = new Map();
+let shownHash = location.hash;
+// Poster to page (Shared.kt): the poster you click grows into the title page's poster, and Back shrinks it home.
+let flyFrom = null;
+document.addEventListener('click', (ev) => {
+  const a = ev.target.closest('a[href^="#/t/"]');
+  flyFrom = a && !a.closest('.peek-layer') ? a.querySelector('.poster, .thumb, .hc-poster') : null;
+}, true);
+function posterIn(sel) {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return r.bottom > 0 && r.top < window.innerHeight ? el : null;
+}
+window.addEventListener('hashchange', () => {
+  navCount++;
+  menuOpen = false;
+  scrollAt.set(shownHash, window.scrollY);
+  const was = shownHash;
+  shownHash = location.hash;
+  const next = route();
+  const fromTitle = /^#\/t\//.test(was) ? decodeURIComponent(was.slice(4).split('?')[0]) : null;
+  let src = null;
+  let find = null;
+  if (next.name === 't' && flyFrom?.isConnected) { src = flyFrom; find = () => document.querySelector('.stage .poster'); }
+  else if (fromTitle && ['diary', 'watchlist', ''].includes(next.name)) {
+    src = posterIn('.stage .poster');
+    const href = `#/t/${enc(fromTitle)}`;
+    find = () => [...document.querySelectorAll(`a[href="${CSS.escape(href)}"]`)].map((a) => a.querySelector('.poster, .thumb')).find((p) => p && (() => { const r = p.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight; })());
+  }
+  flyFrom = null;
+  if (!src || !document.startViewTransition || !motionOK()) { render(); return; }
+  src.style.viewTransitionName = 'poster';
+  let dst = null;
+  const vt = document.startViewTransition(() => {
+    src.style.viewTransitionName = '';
+    state.flying = true;
+    render();
+    state.flying = false;
+    dst = find();
+    if (dst) dst.style.viewTransitionName = 'poster';
+  });
+  vt.finished.finally(() => { if (dst) dst.style.viewTransitionName = ''; });
+});
 window.addEventListener('scroll', onScroll, { passive: true });
 window.addEventListener('beforeunload', (ev) => {
   if (dirty || talking || (route().name === 'log' && formChanged())) { ev.preventDefault(); ev.returnValue = ''; }
