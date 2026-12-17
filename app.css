@@ -631,7 +631,7 @@ main { max-width: none; margin: 0 0 0 var(--side); padding: 0 3rem 6rem; }
 .viewpick { display: inline-flex; border: 1px solid var(--line); border-radius: 1.25rem; padding: 0.125rem; gap: 0.125rem; }
 .viewpick button { width: 2.5rem; height: 2.125rem; border-radius: 1.0625rem; display: inline-flex; align-items: center; justify-content: center; color: var(--quiet); transition: background-color .15s, color .15s; }
 .viewpick button:hover { color: var(--text); }
-.viewpick button.on { background: var(--high); color: var(--text); }
+.viewpick button.on { background: var(--highest); color: var(--text); }
 .viewpick svg { width: 1.125rem; height: 1.125rem; }
 .page > .back { margin-top: 1.75rem; }
 
@@ -760,6 +760,7 @@ a.row:hover { background: color-mix(in srgb, var(--card) 70%, var(--high)); }
   .page-head .page-title { font-size: 2.125rem; }
   .ph-tools { width: 100%; }
   .ph-tools .search { flex: 1 1 100%; width: auto; }
+  .ph-tools .viewpick { margin-left: auto; }
   .search kbd { display: none; }
   .wl-tabs { top: 3.5rem; }
   .toast { bottom: calc(4.75rem + env(safe-area-inset-bottom)); }
