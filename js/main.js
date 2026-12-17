@@ -1,13 +1,13 @@
-import * as Store from './store.js?v=9';
-import * as Drive from './drive.js?v=9';
-import * as Wiki from './wiki.js?v=9';
-import { CLIENT_ID } from './config.js?v=9';
-import * as Story from './story.js?v=9';
-import * as Voice from './voice.js?v=9';
+import * as Store from './store.js?v=10';
+import * as Drive from './drive.js?v=10';
+import * as Wiki from './wiki.js?v=10';
+import { CLIENT_ID } from './config.js?v=10';
+import * as Story from './story.js?v=10';
+import * as Voice from './voice.js?v=10';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
   ENERGY, SETUPS, ATTENTION, COMPANY, SETUP, FOCUS, WITH, NONE, placeOf, attentionOf, companyOf, lastSetup, howLine, notesOf, optLabel,
-} from './model.js?v=9';
+} from './model.js?v=10';
 
 // ---------- little helpers ----------
 
@@ -47,7 +47,11 @@ const I = {
   mic: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>',
   shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>',
-  spark: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.1 6.4 6.4 2.1-6.4 2.1L12 19.5l-2.1-6.4L3.5 11l6.4-2.1z"/></svg>',
+  // Tonight: the app's clapperboard (Icons.Rounded.Movie, WatchlistScreen.kt), in coral.
+  movie: '<svg class="ic-movie" viewBox="0 0 24 24" fill="currentColor"><path d="M18 4l1.82 3.64c.08.16-.04.36-.22.36h-1.98c-.38 0-.73-.21-.89-.55L15 4h-2l1.82 3.64c.08.16-.04.36-.22.36h-1.98c-.38 0-.73-.21-.89-.55L10 4H8l1.82 3.64c.08.16-.04.36-.22.36H7.62c-.38 0-.73-.21-.9-.55L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-.55-.45-1-1-1h-3z"/></svg>',
+  listView: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/></svg>',
+  gridView: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>',
+  caret: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 10 5 5 5-5"/></svg>',
   sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v3h3M4 13a8 8 0 0 0 14.6 4.5M20 20v-3h-3"/></svg>',
 };
 
@@ -149,7 +153,7 @@ function syncBit(s) {
   return `<span class="sync ${cls}" title="${esc(txt)}"><span class="dot"></span><span class="txt">${esc(txt.length > 44 ? `${txt.slice(0, 42)}…` : txt)}</span></span>`;
 }
 
-/** The frame (web, 1.0): a sidebar on wide screens, a top bar and tab bar on narrow ones. */
+/** The frame (web, 1.0; bigger in 1.1): a sidebar on wide screens, a top bar and tab bar on narrow ones. */
 function shell(content, tab) {
   const s = Drive.state;
   const initial = (s.email || '?')[0].toUpperCase();
@@ -158,7 +162,7 @@ function shell(content, tab) {
   const items = [
     nav('diary', '#/diary', I.diary, 'Diary', 'D'),
     nav('watchlist', '#/watchlist', I.bookmark, 'Watchlist', 'W'),
-    nav('tonight', '#/tonight', I.spark, 'Tonight', 'T', 'tonight-open'),
+    nav('tonight', '#/tonight', I.movie, 'Tonight', 'T', 'tonight-open'),
   ];
   return `
   <aside class="side">
@@ -359,12 +363,19 @@ function spotCard() {
   return shell(`<div class="hc-label">${ask}</div><div class="hc-name">${esc(t.name)}</div><div class="hc-meta"><a class="btn primary small" href="#/log/edit/${enc(sp.w.id)}">Rate it</a><span>${ago}</span></div>`, titleHref(t.id), true);
 }
 
-/** The search field (web): a plain field; sort and view sit beside it as small segmented controls. */
+/** The search field (web): a plain field; sort and view sit beside it. */
 function searchBar(placeholder, value) {
   return `<label class="search">${I.search}<input id="q" type="search" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off" aria-label="${esc(placeholder)}"><kbd>/</kbd></label>`;
 }
-function prefSeg(label, k, opts) {
-  return `<div class="seg mini" role="group" aria-label="${esc(label)}" data-seg="${k}">${opts.map(([v, l]) => `<button class="${prefs[k] === v ? 'on' : ''}" aria-pressed="${prefs[k] === v}" data-act="pref" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>`;
+/** Sort (web 1.1): one quiet button that names the order and opens a short menu of the others. */
+function sortPick(k, opts) {
+  const cur = opts.find(([v]) => v === prefs[k]) || opts[0];
+  return `<details class="more sortpick"><summary class="tool-btn" aria-label="Sort by ${esc(cur[1])}">${I.sort}<span>${esc(cur[1])}</span>${I.caret}</summary>
+    <div class="menu" role="menu"><div class="menu-label">Sort by</div>${opts.map(([v, l]) => `<button role="menuitemradio" aria-checked="${prefs[k] === v}" data-act="pref" data-k="${k}" data-v="${v}">${esc(l)}${prefs[k] === v ? I.check : ''}</button>`).join('')}</div></details>`;
+}
+/** List or Gallery (web 1.1): two icon buttons side by side, as on most sites. */
+function viewPick(k) {
+  return `<div class="viewpick" role="group" aria-label="View">${[['list', 'List', I.listView], ['gallery', 'Gallery', I.gridView]].map(([v, l, ic]) => `<button class="${prefs[k] === v ? 'on' : ''}" aria-pressed="${prefs[k] === v}" aria-label="${l}" title="${l}" data-act="pref" data-k="${k}" data-v="${v}">${ic}</button>`).join('')}</div>`;
 }
 /** A page's head: the serif title and its count on the left, the tools on the right (they drop below on a phone). */
 function pageHead(title, sub, tools, extra = '') {
@@ -387,8 +398,8 @@ function diaryPage() {
     ? `${[films && plural(films, 'film', 'films'), shows && plural(shows, 'show', 'shows')].filter(Boolean).map((x) => `<b>${x}</b>`).join(' · ')} in ${y}`
     : '';
   const tools = `${searchBar(`Search ${plural(Store.diary().length, 'title', 'titles')}`, q)}
-    ${prefSeg('Sort by', 'diarySort', [['date', 'Date'], ['rating', 'Rating']])}
-    ${prefSeg('View', 'diaryView', [['list', 'List'], ['gallery', 'Gallery']])}`;
+    ${sortPick('diarySort', [['date', 'Date'], ['rating', 'Rating']])}
+    ${viewPick('diaryView')}`;
   return `<div class="page ${gallery ? 'is-wide' : ''}">
     ${pageHead('Diary', sub, tools)}
     <div id="spot">${gallery || q ? '' : spotCard()}</div>
@@ -453,10 +464,10 @@ function watchlistPage() {
   const nShows = all.filter((t) => t.kind === 'TV').length + Store.shelf().filter((w) => matches(Store.title(w.titleId), q)).length;
   const tabs = `<div class="wl-tabs" role="tablist">${[['MOVIE', 'Films', nFilms], ['TV', 'Shows', nShows]].map(([v, l, n]) => `<button role="tab" aria-selected="${prefs.wlKind === v}" class="${prefs.wlKind === v ? 'on' : ''}" data-act="pref" data-k="wlKind" data-v="${v}">${l}<span class="n">${n}</span></button>`).join('')}</div>`;
   const tools = `${searchBar('Search your watchlist', q)}
-    ${prefSeg('Sort by', 'wlSort', [['added', 'Newest'], ['added-old', 'Oldest']])}
-    ${prefSeg('View', 'wlView', [['list', 'List'], ['gallery', 'Gallery']])}`;
+    ${sortPick('wlSort', [['added', 'Newest first'], ['added-old', 'Oldest first']])}
+    ${viewPick('wlView')}`;
   return `<div class="page wl-page ${prefs.wlView === 'gallery' ? 'is-wide' : ''}">
-    ${pageHead('Watchlist', '', tools, `<a class="btn tonal small ph-tonight" href="#/tonight" data-act="tonight-open">${I.spark}What to watch tonight</a>`)}
+    ${pageHead('Watchlist', '', tools, `<a class="btn tonal small ph-tonight" href="#/tonight" data-act="tonight-open">${I.movie}What to watch tonight</a>`)}
     ${tabs}
     <div id="list" class="${prefs.wlView === 'gallery' ? 'is-gallery' : ''}">${wlList(q)}</div>
   </div>`;
@@ -1172,7 +1183,7 @@ function logPage() {
           ${f.precision === 'DAY' ? `<input type="date" data-f="date" value="${esc(f.date)}" max="${dayToIso(today())}" style="width:auto">` : ''}
           ${f.precision === 'YEAR' ? `<input type="number" data-f="year" value="${esc(f.year)}" min="1900" max="${new Date().getFullYear()}" style="width:110px">` : ''}
         </div>
-        <div style="margin-top:14px"><label class="toggle"><input type="checkbox" data-f="backfill" ${f.backfill ? 'checked' : ''}> From memory <span class="quiet" style="font-size:13px">— logged well after watching</span></label></div>
+        <div style="margin-top:14px"><label class="toggle"><input type="checkbox" data-f="backfill" ${f.backfill ? 'checked' : ''}> From memory <span class="quiet" style="font-size:0.8125rem">— logged well after watching</span></label></div>
       </div>
       ${f.kind === 'TV' ? `<div class="field"><span class="lab">How much of it</span>
         <label class="toggle"><input type="checkbox" data-f="whole" ${f.whole ? 'checked' : ''}> The whole show</label>
@@ -1434,7 +1445,7 @@ function welcomePage(err = '') {
     <img src="icon-512.png" alt="">
     <h1>Rivedi</h1>
     <p>Your watch journal, on a bigger screen. Sign in with the Google account your phone syncs to, and your diary and watchlist come straight from your Drive.</p>
-    ${CLIENT_ID ? '<button class="btn primary" data-act="connect" style="height:48px;padding:0 26px;font-size:16px">Continue with Google</button>' : '<p class="err">This site isn’t connected to Google yet.</p>'}
+    ${CLIENT_ID ? '<button class="btn primary" data-act="connect" style="height:3rem;padding:0 1.625rem;font-size:1rem">Continue with Google</button>' : '<p class="err">This site isn’t connected to Google yet.</p>'}
     ${err ? `<div class="err">${esc(err)}</div>` : ''}
     <p class="fine">Rivedi only sees its own hidden folder in your Drive, never your other files. Nothing goes to any other server.</p>
   </div></div>`;
@@ -1650,7 +1661,7 @@ function openPeek(el, key) {
   document.body.appendChild(layer);
 
   win.className = `peek-win${pillMode ? ' actpill' : compact ? ' compact' : ''}`;
-  const width = Math.min(440, window.innerWidth - 32);
+  const width = Math.min(495, window.innerWidth - 32);
   if (!pillMode) win.style.width = `${width}px`;
   const w0 = pillMode ? win.offsetWidth : width;
   win.style.left = `${Math.max(16, Math.min(r.left + r.width / 2 - w0 / 2, window.innerWidth - w0 - 16))}px`;

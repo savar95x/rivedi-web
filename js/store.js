@@ -4,7 +4,7 @@
 import {
   readTitle, readWatch, patchTitle, patchWatch, patchWatchRaw, newTitleJson, newWatchJson, tombstoneWatch, stamp, HEADLINE,
   progress, today,
-} from './model.js?v=9';
+} from './model.js?v=10';
 
 const DB = 'rivedi';
 const KV = 'kv';
