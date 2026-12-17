@@ -16,3 +16,12 @@ GitHub Pages still serves the old address, https://savar.is-a.dev/rivedi-web/.
 - Google sign-in: a "Web application" OAuth client in the same Cloud project as the Android client (the app folder
   belongs to the project), with `https://apps.savar.is-a.dev`, `https://savar.is-a.dev` and `https://savar95x.github.io` as authorised JavaScript
   origins (`js/config.js`).
+- Staying signed in: Google gives a browser-only app a one-hour access token, whether or not the Cloud project is in
+  production, and no refresh token. The token is kept in `localStorage` (it survives reloads and restarts), and when
+  it has ended or ends within ten minutes, the next click or key press asks Google again with `prompt=none`: a popup
+  opens and closes by itself with nothing to choose. Reconnect only shows if Google refuses that (signed out of
+  Google, or access removed). Renewing with no click at all would need a small server that keeps a refresh token,
+  which this site doesn't have.
+- Layout: a sidebar (Diary, Watchlist, Tonight, account) on screens 900px and wider, a top bar and bottom tabs below
+  that. DM Sans for text, Newsreader for names and page titles. Keyboard: `/` search, `N` add, `D` `W` `T` pages,
+  `?` the list. See `DESIGN.md` in the Android repo for the shared rules.

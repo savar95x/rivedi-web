@@ -3,8 +3,8 @@
 // updatedAt, beside the voice memos. Pull what's newer in Drive, merge (last write wins), push what's newer here.
 // The web never deletes a file: deletes travel as tombstones, and the phone tidies memo audio as it always has.
 
-import { CLIENT_ID } from './config.js?v=8';
-import * as Store from './store.js?v=8';
+import { CLIENT_ID } from './config.js?v=9';
+import * as Store from './store.js?v=9';
 
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -35,14 +35,23 @@ class HttpError extends Error {
 
 // ---------- access (Google Identity Services, token model) ----------
 
+// Google gives a browser app an access token for one hour, published app or not; there's no refresh token without a
+// server. So the token is kept in this browser (it outlives a reload, a closed tab and a restart until it ends), and
+// when it's near its end Rivedi asks Google again with prompt=none on your next click or key press: Google answers in
+// a popup that opens and closes by itself, with nothing to choose. Only if that fails (you signed out of Google, or
+// took Rivedi's access away) does the Reconnect button appear.
 let token = null; // { access, exp }
 try {
-  const t = JSON.parse(sessionStorage.getItem(TOKEN_KEY) || 'null');
+  sessionStorage.removeItem(TOKEN_KEY); // where 0.94 kept it
+  const t = JSON.parse(localStorage.getItem(TOKEN_KEY) || 'null');
   if (t && t.exp > Date.now() + 60_000) token = t;
 } catch { /* none */ }
 
 let client = null;
 let pending = null;
+let quietFailed = false;
+let quietAt = 0;
+const RENEW_BEFORE = 10 * 60_000;
 
 function gis() {
   return new Promise((resolve, reject) => {
@@ -60,25 +69,71 @@ function gis() {
   });
 }
 
+function makeClient(oauth2) {
+  return oauth2.initTokenClient({
+    client_id: CLIENT_ID,
+    scope: `${SCOPE_APPDATA} ${SCOPE_EMAIL}`,
+    callback: (r) => onToken(r),
+    error_callback: (e) => {
+      const p = pending;
+      pending = null;
+      p?.reject(new Error(e?.type === 'popup_closed' ? 'Sign-in was closed' : e?.type === 'popup_failed_to_open' ? 'The sign-in popup was blocked' : 'Sign-in failed'));
+    },
+  });
+}
+
+/** Loads Google's sign-in early, so a renewal can start inside the very click that needs it. */
+export function prepare() {
+  if (!CLIENT_ID) return;
+  gis().then((o) => { client ||= makeClient(o); }).catch(() => {});
+}
+
 /** Opens Google's sign-in (must follow a click: it's a popup). Resolves once Drive access is granted. */
 export async function connect({ consent = false } = {}) {
   const oauth2 = await gis();
   if (!CLIENT_ID) throw new Error('No Google client id configured');
   return new Promise((resolve, reject) => {
+    pending?.reject(new Error('Sign-in was replaced'));
     pending = { resolve, reject };
-    client ||= oauth2.initTokenClient({
-      client_id: CLIENT_ID,
-      scope: `${SCOPE_APPDATA} ${SCOPE_EMAIL}`,
-      callback: (r) => onToken(r),
-      error_callback: (e) => {
-        const p = pending;
-        pending = null;
-        p?.reject(new Error(e?.type === 'popup_closed' ? 'Sign-in was closed' : e?.type === 'popup_failed_to_open' ? 'The sign-in popup was blocked' : 'Sign-in failed'));
-      },
-    });
+    client ||= makeClient(oauth2);
     client.requestAccessToken({ prompt: consent ? 'consent' : '', login_hint: state.email || undefined });
   });
 }
+
+/** True when the token has ended or ends within ten minutes, and a quiet renewal could fix that. */
+export const wantsRenewal = () => !!state.email && !quietFailed && (!token || token.exp < Date.now() + RENEW_BEFORE);
+
+/**
+ * Asks Google for a fresh token without asking you anything (prompt=none). Call it from a click or key press: the
+ * answer comes in a popup that browsers only allow then. At most once every two minutes. Syncs when it lands; if
+ * Google says it needs you (signed out, access taken away), the Reconnect button appears.
+ */
+export function renewQuietly() {
+  if (!client || pending || !wantsRenewal() || Date.now() - quietAt < 2 * 60_000) return;
+  quietAt = Date.now();
+  pending = {
+    quiet: true,
+    resolve: () => { sync().catch(() => {}); },
+    reject: () => {
+      quietFailed = true;
+      if (!hasToken()) { state.needsToken = true; emit(); }
+    },
+  };
+  try {
+    client.requestAccessToken({ prompt: 'none', login_hint: state.email });
+  } catch {
+    pending = null;
+  }
+}
+
+/** The token has ended: wait for the next click to renew it quietly, or show Reconnect when that can't work. */
+function expired() {
+  token = null;
+  localStorage.removeItem(TOKEN_KEY);
+  state.needsToken = quietFailed || !CLIENT_ID;
+  emit();
+}
+export { expired as markExpired };
 
 async function onToken(r) {
   const p = pending;
@@ -93,7 +148,8 @@ async function onToken(r) {
     return;
   }
   token = { access: r.access_token, exp: Date.now() + (Number(r.expires_in) || 3600) * 1000 };
-  sessionStorage.setItem(TOKEN_KEY, JSON.stringify(token));
+  localStorage.setItem(TOKEN_KEY, JSON.stringify(token));
+  quietFailed = false;
   try {
     const info = await (await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: auth() })).json();
     const mail = info.email || '';
@@ -120,7 +176,7 @@ export async function signOut() {
     try { window.google.accounts.oauth2.revoke(token.access, () => {}); } catch { /* fine */ }
   }
   token = null;
-  sessionStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(ACCOUNT_KEY);
   localStorage.removeItem('rivedi.lastSync');
   Object.assign(state, { email: '', lastSync: 0, error: '', needsToken: false });
@@ -131,10 +187,7 @@ export async function signOut() {
 const auth = () => ({ Authorization: `Bearer ${token.access}` });
 
 function needToken() {
-  token = null;
-  sessionStorage.removeItem(TOKEN_KEY);
-  state.needsToken = true;
-  emit();
+  expired();
   throw new Error('Google sign-in expired');
 }
 
@@ -284,8 +337,7 @@ export function sync() {
 
 async function syncNow() {
   if (!hasToken()) {
-    state.needsToken = true;
-    emit();
+    expired();
     return;
   }
   state.busy = true;
@@ -366,7 +418,7 @@ async function syncNow() {
     state.lastSync = Date.now();
     localStorage.setItem('rivedi.lastSync', String(state.lastSync));
   } catch (e) {
-    if (!state.needsToken) state.error = describe(e);
+    if (!state.needsToken && e?.message !== 'Google sign-in expired') state.error = describe(e);
     throw e;
   } finally {
     state.busy = false;

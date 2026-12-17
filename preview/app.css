@@ -615,7 +615,7 @@ main { max-width: none; margin: 0 0 0 var(--side); padding: 0 48px 96px; }
 .ph-text { min-width: 0; margin-right: auto; }
 .ph-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ph-tools .search { flex: none; width: 280px; min-width: 0; height: 40px; }
-.ph-tonight { align-self: flex-end; }
+.ph-tonight { margin-top: 12px; }
 .page > .back { margin-top: 28px; }
 
 /* Rows: one line of facts each; on a wide screen the year and director get their own column. */
@@ -707,7 +707,8 @@ a.row:hover { background: color-mix(in srgb, var(--card) 70%, var(--high)); }
 .tn-step .flip svg { transform: rotate(180deg); }
 .mood-head { padding-left: 0; margin: 34px 0 6px; }
 .mood-head .heading { padding: 0; }
-.moods { flex-wrap: wrap; overflow: visible; }
+.moods { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); overflow: visible; }
+.moods .mood { width: auto; }
 .tn-picks { margin-top: 30px; }
 .tn-picks .heading { padding: 0 0 12px; }
 .tn-wall { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
@@ -743,7 +744,6 @@ a.row:hover { background: color-mix(in srgb, var(--card) 70%, var(--high)); }
   .ph-tools { width: 100%; }
   .ph-tools .search { flex: 1 1 100%; width: auto; }
   .search kbd { display: none; }
-  .ph-tonight { align-self: center; }
   .wl-tabs { top: 56px; }
   .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
   .savebar { bottom: calc(62px + env(safe-area-inset-bottom)); }
@@ -754,5 +754,6 @@ a.row:hover { background: color-mix(in srgb, var(--card) 70%, var(--high)); }
   .tn-actions { justify-content: center; }
   .tn-step { margin-left: 0; }
   .tn-wall { grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  .moods { flex-wrap: nowrap; overflow-x: auto; }
+  .moods { display: flex; overflow-x: auto; }
+  .moods .mood { width: 120px; }
 }

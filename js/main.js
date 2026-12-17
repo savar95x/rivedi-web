@@ -1,13 +1,13 @@
-import * as Store from './store.js?v=8';
-import * as Drive from './drive.js?v=8';
-import * as Wiki from './wiki.js?v=8';
-import { CLIENT_ID } from './config.js?v=8';
-import * as Story from './story.js?v=8';
-import * as Voice from './voice.js?v=8';
+import * as Store from './store.js?v=9';
+import * as Drive from './drive.js?v=9';
+import * as Wiki from './wiki.js?v=9';
+import { CLIENT_ID } from './config.js?v=9';
+import * as Story from './story.js?v=9';
+import * as Voice from './voice.js?v=9';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
   ENERGY, SETUPS, ATTENTION, COMPANY, SETUP, FOCUS, WITH, NONE, placeOf, attentionOf, companyOf, lastSetup, howLine, notesOf, optLabel,
-} from './model.js?v=8';
+} from './model.js?v=9';
 
 // ---------- little helpers ----------
 
@@ -23,6 +23,7 @@ const weekday = (day) => DAYS[(((day + 4) % 7) + 7) % 7];
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 const I = {
+  diary: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6"/></svg>',
   sort: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M7 12h10M10 17h4"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
   bookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6.5 4h11v16.5L12 16.8l-5.5 3.7z"/></svg>',
@@ -106,20 +107,14 @@ const pill = (t, cls = '') => (t == null ? '' : `<span class="pill ${cls}">${sco
 const tvMark = (t) => (t.kind === 'TV' ? `<span class="tv" title="Show">${I.tv}</span>` : '');
 const runtime = (m) => (m == null ? '' : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60 ? `${m % 60}m` : ''}`.trim() : `${m}m`);
 
-// Posters fade into place the first time they load; one already seen (a re-render, a sync) is simply there.
-const seen = new Set();
-window.__rivediSeen = seen;
-const ONLOAD = `onload="this.classList.add('in');__rivediSeen.add(this.getAttribute('src'))"`;
-const fadeCls = (url) => (seen.has(url) ? 'in' : '');
-
 function thumb(t, cls = 'thumb') {
   if (!t.poster) return `<div class="${cls}"></div>`;
-  return `<img class="${cls} fade ${fadeCls(t.poster)}" src="${esc(t.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" ${ONLOAD} onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'${cls}'}))">`;
+  return `<img class="${cls}" src="${esc(t.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'${cls}'}))">`;
 }
 function posterBox(t, extra = '') {
   const ph = `<div class="ph">${esc(t.name)}</div>`;
   const img = t.poster
-    ? `<img class="fade ${fadeCls(t.poster)}" src="${esc(t.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" ${ONLOAD} onerror="this.remove()">`
+    ? `<img src="${esc(t.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
     : '';
   return `<div class="poster">${img ? ph + img : ph}${extra}</div>`;
 }
@@ -145,38 +140,53 @@ const titleHref = (id) => `#/t/${enc(id)}`;
 
 let menuOpen = false;
 
+function syncBit(s) {
+  if (s.needsToken) {
+    return '<button class="sync-reconnect" data-act="reconnect" title="Your edits are kept here until Google lets Rivedi back in."><span class="dot"></span><span class="txt">Reconnect to sync</span></button>';
+  }
+  const cls = s.busy ? 'busy' : s.error ? 'err' : '';
+  const txt = s.busy ? 'Syncing…' : s.error ? s.error : agoText(s.lastSync);
+  return `<span class="sync ${cls}" title="${esc(txt)}"><span class="dot"></span><span class="txt">${esc(txt.length > 44 ? `${txt.slice(0, 42)}…` : txt)}</span></span>`;
+}
+
+/** The frame (web, 1.0): a sidebar on wide screens, a top bar and tab bar on narrow ones. */
 function shell(content, tab) {
   const s = Drive.state;
-  const syncCls = s.busy ? 'busy' : s.error ? 'err' : '';
-  const syncTxt = s.busy ? 'Syncing…' : s.error ? s.error : s.needsToken ? 'Not syncing' : agoText(s.lastSync);
   const initial = (s.email || '?')[0].toUpperCase();
   const theme = document.documentElement.dataset.theme || 'dark';
+  const nav = (id, href, icon, label, key, act = '') => `<a class="nav-item ${tab === id ? 'on' : ''}" href="${href}" ${act ? `data-act="${act}"` : ''} ${tab === id ? 'aria-current="page"' : ''}>${icon}<span>${label}</span>${key ? `<kbd>${key}</kbd>` : ''}</a>`;
+  const items = [
+    nav('diary', '#/diary', I.diary, 'Diary', 'D'),
+    nav('watchlist', '#/watchlist', I.bookmark, 'Watchlist', 'W'),
+    nav('tonight', '#/tonight', I.spark, 'Tonight', 'T', 'tonight-open'),
+  ];
   return `
-  <header class="bar">
-    <div class="bar-in">
-      <a class="brand" href="#/diary"><img src="icon-512.png" alt=""><span>Rivedi</span></a>
-      <nav class="tabs" data-seg="tabs">
-        <span class="ind"></span>
-        <a class="tab ${tab === 'diary' ? 'on' : ''}" href="#/diary">Diary</a>
-        <a class="tab ${tab === 'watchlist' ? 'on' : ''}" href="#/watchlist">Watchlist</a>
-      </nav>
-      <div class="bar-end">
-        ${s.needsToken
-    ? '<button class="sync-reconnect" data-act="reconnect" aria-label="Reconnect to sync" title="Google ends a sign-in after an hour. Your edits wait here until you reconnect."><span class="dot"></span><span class="txt">Reconnect to sync</span><svg class="short" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16"/><path d="M20 21v-5h-5"/></svg></button>'
-    : `<span class="sync ${syncCls}" title="${esc(syncTxt)}"><span class="dot"></span><span class="txt">${esc(syncTxt.length > 44 ? `${syncTxt.slice(0, 42)}…` : syncTxt)}</span></span>`}
-        <a class="btn primary small" href="#/add" title="Add a film or show (N)">${I.plus}<span class="add-label">Add</span></a>
-        <button class="avatar" data-act="menu" aria-label="Account">${esc(initial)}</button>
-      </div>
+  <aside class="side">
+    <a class="brand" href="#/diary"><img src="icon-512.png" alt=""><span>Rivedi</span></a>
+    <a class="btn primary side-add" href="#/add" title="Add a film or show (N)">${I.plus}<span>Add</span><kbd>N</kbd></a>
+    <nav class="nav" aria-label="Rivedi">${items.join('')}</nav>
+    <div class="side-end">
+      ${syncBit(s)}
+      <button class="account" data-act="menu" aria-expanded="${menuOpen}"><span class="avatar">${esc(initial)}</span><span class="acct-mail">${esc(s.email || '')}</span></button>
     </div>
-    ${menuOpen ? `
-    <div class="menu" role="menu">
-      <div class="who">Synced with ${esc(s.email)}<br>Rivedi's private app folder in your Drive</div>
-      <button data-act="sync-now">Sync now ${I.sync.replace('<svg', '<svg width="18" height="18"')}</button>
-      <label class="toggle menu-row">Pure black<input type="checkbox" data-act="black" ${theme === 'black' ? 'checked' : ''}></label>
-      <button data-act="sign-out">Sign out of this browser</button>
-    </div>` : ''}
+  </aside>
+  <header class="bar">
+    <a class="brand" href="#/diary"><img src="icon-512.png" alt=""><span>Rivedi</span></a>
+    <span class="grow"></span>
+    ${syncBit(s)}
+    <a class="icon-btn" href="#/add" aria-label="Add a film or show">${I.plus}</a>
+    <button class="avatar" data-act="menu" aria-label="Account" aria-expanded="${menuOpen}">${esc(initial)}</button>
   </header>
-  <main>${content}</main>`;
+  ${menuOpen ? `
+  <div class="menu acct-menu" role="menu">
+    <div class="who">Synced with ${esc(s.email)}<br>Rivedi's private app folder in your Drive</div>
+    <button data-act="sync-now">Sync now ${I.sync.replace('<svg', '<svg width="18" height="18"')}</button>
+    <label class="toggle menu-row">Pure black<input type="checkbox" data-act="black" ${theme === 'black' ? 'checked' : ''}></label>
+    <button data-act="keys">Keyboard shortcuts <kbd>?</kbd></button>
+    <button data-act="sign-out">Sign out of this browser</button>
+  </div>` : ''}
+  <main>${content}</main>
+  <nav class="tabbar" aria-label="Rivedi">${items.join('')}</nav>`;
 }
 
 // ---------- Diary ----------
@@ -252,7 +262,7 @@ function diaryList(q) {
   return diaryGroups(list).map(([k, ws]) => `<div class="heading">${esc(k)}</div><div class="group">${ws.map((w) => {
     const t = Store.title(w.titleId);
     const sub = w.precision === 'DAY' ? (byRating ? whenText(w) : `${weekday(w.day)} ${ymd(w.day).d}`) : (byRating && w.precision === 'YEAR' ? String(ymd(w.day).y) : '');
-    return `<a class="row" href="${titleHref(t.id)}" data-peek="d:${esc(w.id)}">${thumb(t)}<div class="body"><div class="name">${nameWithPart(t, w)}${tvMark(t)}</div>${sub ? `<div class="meta">${esc(sub)}</div>` : ''}</div><div class="slot">${pill(Store.headline(w))}</div></a>`;
+    return `<a class="row" href="${titleHref(t.id)}" data-peek="d:${esc(w.id)}">${thumb(t)}<div class="body"><div class="name">${nameWithPart(t, w)}${tvMark(t)}</div>${sub ? `<div class="meta">${esc(sub)}</div>` : ''}</div><div class="aside">${esc([years(t), (t.credit || '').split(',')[0].trim()].filter(Boolean).join(' · '))}</div><div class="slot">${pill(Store.headline(w))}</div></a>`;
   }).join('')}</div>`).join('') + end;
 }
 
@@ -329,7 +339,7 @@ function spotCard() {
   const t = sp.t || Store.title(sp.w.titleId);
   if (!t) return '';
   const glow = t.glow && t.glow.length ? `style="--glow:${argb(t.glow[0], 0.28)}"` : '';
-  const art = t.poster ? `<img class="fade ${fadeCls(t.poster)}" src="${esc(t.poster)}" alt="" referrerpolicy="no-referrer" ${ONLOAD}>` : '';
+  const art = t.poster ? `<img src="${esc(t.poster)}" alt="" referrerpolicy="no-referrer">` : '';
   const shell = (body, href, close = false) => `<div class="hero-card" ${glow}>
     <a class="hc-link" href="${href}" aria-label="${esc(t.name)}"></a>
     <div class="hc-poster">${art}</div>
@@ -349,13 +359,16 @@ function spotCard() {
   return shell(`<div class="hc-label">${ask}</div><div class="hc-name">${esc(t.name)}</div><div class="hc-meta"><a class="btn primary small" href="#/log/edit/${enc(sp.w.id)}">Rate it</a><span>${ago}</span></div>`, titleHref(t.id), true);
 }
 
-/** The search field with its sort and view button at the far end (0.94.6–7): a plain icon mirroring the glass. */
-function searchBar(placeholder, value, groups) {
-  const opt = (k, v, l) => `<button role="menuitemradio" aria-checked="${prefs[k] === v}" data-act="pref" data-k="${k}" data-v="${v}">${l}${prefs[k] === v ? I.check : ''}</button>`;
-  return `<div class="search">${I.search}<input id="q" type="search" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off" aria-label="${esc(placeholder)}"><kbd>/</kbd>
-    <details class="more sortmenu"><summary class="icon-btn" aria-label="Sort and view" title="Sort and view">${I.sort}</summary>
-      <div class="menu" role="menu">${groups.map(([label, k, opts]) => `<div class="menu-label">${label}</div>${opts.map(([v, l]) => opt(k, v, l)).join('')}`).join('<div class="menu-sep"></div>')}</div>
-    </details></div>`;
+/** The search field (web): a plain field; sort and view sit beside it as small segmented controls. */
+function searchBar(placeholder, value) {
+  return `<label class="search">${I.search}<input id="q" type="search" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off" aria-label="${esc(placeholder)}"><kbd>/</kbd></label>`;
+}
+function prefSeg(label, k, opts) {
+  return `<div class="seg mini" role="group" aria-label="${esc(label)}" data-seg="${k}">${opts.map(([v, l]) => `<button class="${prefs[k] === v ? 'on' : ''}" aria-pressed="${prefs[k] === v}" data-act="pref" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>`;
+}
+/** A page's head: the serif title and its count on the left, the tools on the right (they drop below on a phone). */
+function pageHead(title, sub, tools, extra = '') {
+  return `<header class="page-head"><div class="ph-text"><h1 class="page-title">${title}</h1>${sub ? `<p class="subline">${sub}</p>` : ''}${extra}</div><div class="ph-tools">${tools}</div></header>`;
 }
 
 function diaryPage() {
@@ -370,15 +383,14 @@ function diaryPage() {
   }
   const shows = showSet.size;
   const gallery = prefs.diaryView === 'gallery';
-  // The year line belongs to reading the diary (List); the Gallery is a wall right under the controls.
-  const yearLine = !gallery && (films || shows)
-    ? `<p class="subline">${[films && plural(films, 'film', 'films'), shows && plural(shows, 'show', 'shows')].filter(Boolean).map((s) => `<b>${s}</b>`).join(' · ')} in ${y}</p>`
-    : '<p class="subline">&nbsp;</p>';
-  return `<div class="narrow">
-    <h1 class="page-title">Diary</h1>${yearLine}
-    <div class="tools">
-      ${searchBar(`Search ${plural(Store.diary().length, 'title', 'titles')}`, q, [['Sort by', 'diarySort', [['date', 'Date'], ['rating', 'Rating']]], ['View', 'diaryView', [['list', 'List'], ['gallery', 'Gallery']]]])}
-    </div>
+  const sub = films || shows
+    ? `${[films && plural(films, 'film', 'films'), shows && plural(shows, 'show', 'shows')].filter(Boolean).map((x) => `<b>${x}</b>`).join(' · ')} in ${y}`
+    : '';
+  const tools = `${searchBar(`Search ${plural(Store.diary().length, 'title', 'titles')}`, q)}
+    ${prefSeg('Sort by', 'diarySort', [['date', 'Date'], ['rating', 'Rating']])}
+    ${prefSeg('View', 'diaryView', [['list', 'List'], ['gallery', 'Gallery']])}`;
+  return `<div class="page ${gallery ? 'is-wide' : ''}">
+    ${pageHead('Diary', sub, tools)}
     <div id="spot">${gallery || q ? '' : spotCard()}</div>
     <div id="list" class="${gallery ? 'is-gallery' : ''}">${diaryList(q)}</div>
   </div>`;
@@ -434,18 +446,19 @@ function wlList(q) {
 }
 
 function watchlistPage() {
-  // Films | Shows as two tabs with counts (WatchlistScreen, 0.94.9): while searching, the counts are the matches in each.
+  // Films | Shows as two tabs with counts: while searching, the counts are the matches in each.
   const q = state.wlQuery;
   const all = Store.watchlist().filter((t) => matches(t, q));
   const nFilms = all.filter((t) => t.kind === 'MOVIE').length;
   const nShows = all.filter((t) => t.kind === 'TV').length + Store.shelf().filter((w) => matches(Store.title(w.titleId), q)).length;
-  return `<div class="narrow">
-    <div class="title-line"><h1 class="page-title">Watchlist</h1><a class="btn tonal small" href="#/tonight" data-act="tonight-open">${I.spark}Tonight</a></div><p class="subline">&nbsp;</p>
-    <div class="tools wl-tools">
-      ${searchBar('Search your watchlist', state.wlQuery, [['Sort by', 'wlSort', [['added', 'Newest added'], ['added-old', 'Oldest added']]], ['View', 'wlView', [['list', 'List'], ['gallery', 'Gallery']]]])}
-    </div>
-    <div class="wl-tabs" data-seg="wlKind" role="tablist">${[['MOVIE', 'Films', nFilms], ['TV', 'Shows', nShows]].map(([v, l, n]) => `<button role="tab" aria-selected="${prefs.wlKind === v}" class="${prefs.wlKind === v ? 'on' : ''}" data-act="pref" data-k="wlKind" data-v="${v}">${l}<span class="n">${n}</span></button>`).join('')}</div>
-    <div id="list" class="${prefs.wlView === 'gallery' ? 'is-gallery' : ''}">${wlList(state.wlQuery)}</div>
+  const tabs = `<div class="wl-tabs" role="tablist">${[['MOVIE', 'Films', nFilms], ['TV', 'Shows', nShows]].map(([v, l, n]) => `<button role="tab" aria-selected="${prefs.wlKind === v}" class="${prefs.wlKind === v ? 'on' : ''}" data-act="pref" data-k="wlKind" data-v="${v}">${l}<span class="n">${n}</span></button>`).join('')}</div>`;
+  const tools = `${searchBar('Search your watchlist', q)}
+    ${prefSeg('Sort by', 'wlSort', [['added', 'Newest'], ['added-old', 'Oldest']])}
+    ${prefSeg('View', 'wlView', [['list', 'List'], ['gallery', 'Gallery']])}`;
+  return `<div class="page wl-page ${prefs.wlView === 'gallery' ? 'is-wide' : ''}">
+    ${pageHead('Watchlist', '', tools, `<a class="btn tonal small ph-tonight" href="#/tonight" data-act="tonight-open">${I.spark}What to watch tonight</a>`)}
+    ${tabs}
+    <div id="list" class="${prefs.wlView === 'gallery' ? 'is-gallery' : ''}">${wlList(q)}</div>
   </div>`;
 }
 const kind1 = (k) => (k === 'TV' ? 'show' : 'film');
@@ -531,16 +544,22 @@ function glowOf(t, then) {
 }
 const glowVars = (g) => (g.length ? `--g1:${argb(g[0], 1)};--g2:${argb(g[1] ?? g[0], 1)}` : '');
 
-function stageHero(t) {
+function stageHero(t, actions = '', body = '') {
   const genres = genresOf(t).slice(0, 3);
   const line = dateLine(t);
   const g = glowOf(t, (c) => { const el = document.querySelector(`.stage[data-id="${CSS.escape(t.id)}"]`); if (el) { el.setAttribute('style', glowVars(c)); el.classList.add('lit'); } });
   return `<section class="stage ${g.length ? 'lit' : ''}" data-id="${esc(t.id)}" style="${glowVars(g)}">
     <div class="stage-glow" aria-hidden="true"></div>
-    ${posterBox(t)}
-    ${genres.length ? `<div class="stage-genres">${esc(genres.join(' · '))}</div>` : '<div class="stage-gap"></div>'}
-    <h1 class="stage-name">${esc(t.name)}</h1>
-    ${line.length ? `<div class="dateline">${line.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
+    <div class="tp-side">${posterBox(t)}<div class="tp-actions">${actions}</div></div>
+    <div class="tp-main">
+      <div class="tp-head">
+        ${genres.length ? `<div class="stage-genres">${esc(genres.join(' · '))}</div>` : '<div class="stage-gap"></div>'}
+        <h1 class="stage-name">${esc(t.name)}</h1>
+        ${line.length ? `<div class="dateline">${line.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
+      </div>
+      ${ratingsStrip(t)}
+      <div class="tp-body">${body}</div>
+    </div>
   </section>`;
 }
 function ratingsStrip(t) {
@@ -657,11 +676,7 @@ function titlePage(id) {
   const creditHtml = credit.map((n) => `<a href="${google(n)}" target="_blank" rel="noopener">${esc(n)}</a>`)
     .reduce((acc, x, i, arr) => acc + (i === 0 ? '' : i === arr.length - 1 ? ' and ' : ', ') + x, '');
   const lines = t.lines.slice().reverse();
-  return `<div class="title-page">
-    ${titleBar(t, ws)}
-    ${stageHero(t)}
-    <div class="stage-body">
-      ${ratingsStrip(t)}
+  const actions = `
       <div class="primary-action ${ratingsOf(t).length ? '' : 'no-ratings'}">
         <a class="btn primary big" href="#/log/new/${enc(t.id)}">${ws.length ? I.replay : I.edit}${ws.length ? 'Log again' : 'Log it'}</a>
         ${t.kind === 'TV' && (onShelf || !finished) ? (onShelf
@@ -670,6 +685,8 @@ function titlePage(id) {
     : `<button class="btn tonal big" data-act="start-watching" data-id="${esc(t.id)}">${I.tv}Start watching</button>`) : ''}
         ${t.watchlistAt != null ? `<p class="waiting">${esc(waitingText(t.watchlistAt))}</p>` : ''}
       </div>
+`;
+  const body = `
       ${ws.length ? `<section>${spacedCaps(`Your entries · ${ws.length}`)}
         ${shown.map((w, i) => (i === 0 ? latestEntry(t, w) : entryRow(t, w))).join('')}
         ${ws.length > 3 && !all ? `<button class="btn text show-all" data-act="all-entries" data-id="${esc(t.id)}">Show all ${ws.length}</button>` : ''}
@@ -681,7 +698,10 @@ function titlePage(id) {
         ${credit.length ? `<p class="credit ${cast.length ? '' : 'alone'}">${t.kind === 'TV' ? 'Created by' : 'Directed by'} ${creditHtml}</p>` : ''}
       </section>` : ''}
       <a class="google-pill" href="${google([t.name, t.year, t.kind === 'TV' ? 'TV series' : ''].filter(Boolean).join(' '))}" target="_blank" rel="noopener">${I.search}Search on Google</a>
-    </div>
+`;
+  return `<div class="title-page">
+    ${titleBar(t, ws)}
+    ${stageHero(t, actions, body)}
   </div>`;
 }
 
@@ -690,7 +710,7 @@ function entryPage(id) {
   const w = Store.watch(id);
   const t = w && Store.title(w.titleId);
   if (!w || !t) return '<div class="empty">This watch isn’t in your journal any more.</div>';
-  return `<div class="narrow entry-page">
+  return `<div class="page narrow entry-page">
     <div class="small-bar"><a class="icon-btn" href="${titleHref(t.id)}" data-act="back" aria-label="Back">${I.back}</a><h1>${esc(t.name)}</h1></div>
     <div class="group">${watchCard(t, w)}</div>
   </div>`;
@@ -718,7 +738,7 @@ function storyPage(id) {
     w.line.trim() && ['line', 'Your line'],
   ].filter(Boolean);
   const canShare = !!navigator.canShare;
-  return `<div class="narrow story-page">
+  return `<div class="page story-page">
     <a class="back" href="${titleHref(t.id)}" data-act="back">${I.back}Back</a>
     <h1 class="page-title">Share to your story</h1>
     <div class="story-body">
@@ -870,12 +890,12 @@ function moods(side) {
 
 let stageList = [];
 
+/** Tonight (web): one pick in the spotlight beside its details, the rest that fit as a row of posters to choose from. */
 function tonightPage() {
   const all = library();
   const anything = Store.titleList().some((t) => t.watchlistAt != null || Store.watchesOf(t.id).length);
-  const head = `<a class="back" href="#/watchlist" data-act="back">${I.back}Watchlist</a><h1 class="page-title">Tonight</h1>`;
   if (!anything) {
-    return `<div class="narrow">${head}<div class="empty"><div class="serif">Nothing to choose from yet</div>What you add to your watchlist lands here, to pick from by mood and by how long you have.</div></div>`;
+    return `<div class="page">${pageHead('Tonight', '', '')}<div class="empty"><div class="serif">Nothing to choose from yet</div>What you add to your watchlist lands here, to pick from by mood and by how long you have.</div></div>`;
   }
   const side = explore(all, new Set());
   const ms = moods(side);
@@ -884,157 +904,82 @@ function tonightPage() {
   stageList = explore(all, tonight.genres);
   if (tonight.at >= stageList.length) tonight.at = 0;
   const narrowing = tonight.kind !== 'MOVIE' || tonight.genres.size || tonight.time !== 'ANY' || tonight.pool !== 'UNSEEN';
-  const menu = (k, label, on, opts, cur) => `<label class="menuchip ${on ? 'on' : ''}"><span>${esc(label)}</span>${I.down}
-    <select data-tonight="${k}" aria-label="${esc(label)}">${opts.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
-  return `<div class="narrow tonight">
-    <div class="tonight-glow" id="tonight-glow"></div>
-    ${head}
-    <div class="choices">
-      ${menu('pool', { UNSEEN: 'Unseen', SEEN: 'Seen', BOTH: 'Both' }[tonight.pool], tonight.pool !== 'UNSEEN', [['UNSEEN', 'Unseen'], ['SEEN', 'Seen'], ['BOTH', 'Both']], tonight.pool)}
-      ${tonight.kind !== 'TV' ? menu('time', tonight.time === 'ANY' ? 'Time' : TIMES.find(([v]) => v === tonight.time)[1], tonight.time !== 'ANY', TIMES, tonight.time) : ''}
-      ${menu('kind', tonight.kind === 'TV' ? 'Shows' : 'Films', tonight.kind === 'TV', [['MOVIE', 'Films'], ['TV', 'Shows']], tonight.kind)}
-      ${narrowing ? '<button class="btn text small" data-act="tonight-reset">Reset</button>' : ''}
-    </div>
-    ${stageList.length ? `<div class="stage" id="stage" tabindex="0" aria-label="Tonight: use the arrow keys to turn">
-        <div class="cyl" id="cyl"></div>
-        <button class="icon-btn stage-nav prev" data-act="stage-step" data-d="-1" aria-label="Previous">${I.back}</button>
-        <button class="icon-btn stage-nav next" data-act="stage-step" data-d="1" aria-label="Next">${I.back}</button>
-      </div>
-      <div class="spot" id="spot-text"></div>
-      <div class="spot-actions" id="spot-actions"></div>`
+  const seg = (k, opts) => `<div class="seg mini" role="group" data-seg="t-${k}">${opts.map(([v, l]) => `<button class="${tonight[k] === v ? 'on' : ''}" aria-pressed="${tonight[k] === v}" data-act="tonight-set" data-k="${k}" data-v="${v}">${esc(l)}</button>`).join('')}</div>`;
+  const tools = `${seg('kind', [['MOVIE', 'Films'], ['TV', 'Shows']])}
+    ${seg('pool', [['UNSEEN', 'Unseen'], ['SEEN', 'Seen'], ['BOTH', 'Both']])}
+    ${tonight.kind !== 'TV' ? seg('time', TIMES.map(([v, l]) => [v, v === 'ANY' ? 'Any length' : l])) : ''}
+    ${narrowing ? '<button class="btn text small" data-act="tonight-reset">Reset</button>' : ''}`;
+  const sub = stageList.length ? `${plural(stageList.length, kind1(tonight.kind), kindN(tonight.kind))} to choose from` : '';
+  const picks = stageList.length > 1
+    ? `<section class="tn-picks"><div class="heading">Everything that fits · ${stageList.length}</div><div class="wall tn-wall" id="tn-wall">${stageList.map((f, i) => `<button class="gtile tn-pick" data-act="tonight-pick" data-i="${i}" aria-label="${esc(f.t.name)}">${posterBox(f.t, f.seen && f.score != null ? pill(f.score, 'solid') : '')}</button>`).join('')}</div></section>`
+    : '';
+  return `<div class="page tonight">
+    ${pageHead('Tonight', sub, tools)}
+    ${stageList.length ? `<div class="tn-spot" id="tn-spot"></div>`
     : `<div class="empty">${tonight.pool === 'SEEN' ? 'Nothing you’ve seen fits these choices.' : 'Nothing on your watchlist fits these choices.'}</div>`}
-    ${ms.length ? `<div class="mood-head"><span>Mood</span>${tonight.genres.size ? '<button class="btn text small" data-act="mood-clear">Clear</button>' : ''}</div>
+    ${ms.length ? `<div class="mood-head"><span class="heading">Mood</span>${tonight.genres.size ? '<button class="btn text small" data-act="mood-clear">Clear</button>' : ''}</div>
       <div class="moods">${ms.map((m) => `<button class="mood ${tonight.genres.has(m.genre) ? 'on' : ''} ${tonight.genres.size && !tonight.genres.has(m.genre) ? 'dim' : ''}" data-act="mood" data-g="${esc(m.genre)}" aria-pressed="${tonight.genres.has(m.genre)}">
         ${m.cover ? `<img src="${esc(m.cover.poster)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="mood-plain"></span>'}
         <span class="mood-label"><b>${esc(m.genre)}</b><span>${m.count}</span></span></button>`).join('')}</div>` : ''}
+    ${picks}
   </div>`;
 }
 
-/** Lays the cylinder out around tonight.at: the spotlight in front, neighbours turned away and pulled in. */
-function placeStage(animate = true) {
-  const cyl = document.getElementById('cyl');
-  if (!cyl || !stageList.length) return;
+/** Fills the spotlight with tonight.at's pick and marks it in the row below. */
+function placeStage() {
+  const box = document.getElementById('tn-spot');
+  if (!box || !stageList.length) return;
   const n = stageList.length;
   const at = ((tonight.at % n) + n) % n;
-  const reach = Math.min(3, Math.floor((n - 1) / 2));
-  const want = new Map();
-  for (let o = -reach; o <= reach; o++) want.set(((at + o) % n + n) % n, o);
-  if (n === 2) { want.clear(); want.set(at, 0); want.set((at + 1) % 2, 1); }
-  // Keep the poster elements that stay, so they glide; add the new ones at the far edge.
-  const have = new Map([...cyl.children].map((el) => [Number(el.dataset.i), el]));
-  for (const [i, el] of have) if (!want.has(i)) el.remove();
-  for (const [i, o] of want) {
-    let el = have.get(i);
-    if (!el) {
-      const f = stageList[i];
-      el = document.createElement('a');
-      el.className = 'chamber';
-      el.dataset.i = String(i);
-      el.href = titleHref(f.t.id);
-      el.draggable = false;
-      el.innerHTML = posterBox(f.t, f.seen && f.score != null ? pill(f.score, 'solid') : '');
-      el.style.transition = 'none';
-      el.style.transform = chamber(o + Math.sign(o || 1));
-      el.style.opacity = '0';
-      cyl.appendChild(el);
-      void el.offsetWidth;
-    }
-    el.style.transition = animate && motionOK() ? '' : 'none';
-    el.style.transform = chamber(o);
-    el.style.opacity = String(Math.max(0, 1 - 0.45 * Math.min(Math.abs(o), 1.5) - (Math.abs(o) > 2 ? 0.3 : 0)));
-    el.style.zIndex = String(10 - Math.abs(o));
-    el.classList.toggle('front', o === 0);
-    el.tabIndex = o === 0 ? 0 : -1;
-  }
   const f = stageList[at];
   const t = f.t;
   const len = t.kind === 'TV' ? [t.seasons ? plural(t.seasons, 'season', 'seasons') : '', t.runtime ? `${runtime(t.runtime)} episodes` : ''].filter(Boolean).join(' · ') : runtime(t.runtime);
   const sub = f.next ? `Up next · S${f.next.season}${f.next.episode != null ? ` E${f.next.episode}` : ''}` : [years(t), len].filter(Boolean).join(' · ');
   const last = f.last && f.last.precision !== 'UNKNOWN' ? `last watched ${f.last.precision === 'YEAR' ? ymd(f.last.day).y : `${MONTHS[ymd(f.last.day).m - 1]} ${ymd(f.last.day).y}`}` : '';
   const seenLine = f.seen ? ['Seen', f.score != null ? scoreText(f.score) : '', last].filter(Boolean).join(' · ') : '';
-  document.getElementById('spot-text').innerHTML = `<div class="spot-name">${esc(t.name)}</div><div class="spot-sub">${esc(sub)}</div>${seenLine ? `<div class="spot-seen">${esc(seenLine)}</div>` : ''}`;
-  document.getElementById('spot-actions').innerHTML = `${f.seen ? `<a class="btn primary" href="#/log/new/${enc(t.id)}">${I.replay}Log a rewatch</a>` : ''}
-    <button class="btn tonal" data-act="shuffle" ${n > 1 ? '' : 'disabled'}>${I.shuffle}Shuffle</button>`;
-  const glow = document.getElementById('tonight-glow');
-  if (glow) glow.style.setProperty('--glow', t.glow && t.glow.length ? argb(t.glow[0], 0.32) : 'rgba(226,149,122,.12)');
-  document.querySelectorAll('.stage-nav').forEach((b) => { b.hidden = n < 2; });
+  const genres = genresOf(t).slice(0, 3);
+  const glow = t.glow && t.glow.length ? `style="--glow:${argb(t.glow[0], 0.30)}"` : '';
+  box.innerHTML = `<div class="tn-card" ${glow}>
+    <a class="tn-poster" href="${titleHref(t.id)}">${posterBox(t, f.seen && f.score != null ? pill(f.score, 'solid') : '')}</a>
+    <div class="tn-body">
+      ${genres.length ? `<div class="stage-genres">${esc(genres.join(' · '))}</div>` : ''}
+      <h2 class="tn-name"><a href="${titleHref(t.id)}">${esc(t.name)}</a></h2>
+      <div class="tn-sub">${esc(sub)}</div>
+      ${seenLine ? `<div class="tn-seen">${esc(seenLine)}</div>` : ''}
+      ${t.credit ? `<div class="tn-credit">${t.kind === 'TV' ? 'Created by' : 'Directed by'} ${esc(t.credit)}</div>` : ''}
+      <div class="tn-actions">
+        <a class="btn primary" href="${titleHref(t.id)}">Open</a>
+        ${f.seen ? `<a class="btn tonal" href="#/log/new/${enc(t.id)}">${I.replay}Log a rewatch</a>` : ''}
+        <button class="btn tonal" data-act="shuffle" ${n > 1 ? '' : 'disabled'} title="Pick another at random">${I.shuffle}Shuffle</button>
+        ${n > 1 ? `<span class="tn-step"><button class="icon-btn" data-act="stage-step" data-d="-1" aria-label="Previous" title="Previous (←)">${I.back}</button><span class="quiet">${at + 1} of ${n}</span><button class="icon-btn flip" data-act="stage-step" data-d="1" aria-label="Next" title="Next (→)">${I.back}</button></span>` : ''}
+      </div>
+    </div>
+  </div>`;
+  document.querySelectorAll('#tn-wall .tn-pick').forEach((b) => {
+    const on = Number(b.dataset.i) === at;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-current', on ? 'true' : 'false');
+  });
 }
-const chamber = (o) => `translateX(${o * 62}%) translateZ(${-Math.abs(o) * 60}px) rotateY(${-o * 32}deg) scale(${1 - 0.2 * Math.min(Math.abs(o), 1.5)})`;
 
-function turn(d, animate = true) {
+function turn(d) {
   if (!stageList.length) return;
   tonight.at = (((tonight.at + d) % stageList.length) + stageList.length) % stageList.length;
-  placeStage(animate);
+  placeStage();
 }
 
-/** Shuffle: a real spin, at least once round (a few chambers for a big set), slowing to land anywhere. */
+/** Shuffle: straight to another pick at random. */
 function spin() {
   const n = stageList.length;
-  if (n < 2 || tonight.spinning) return;
-  if (n === 2) { turn(1); return; }
-  if (!motionOK()) { turn(1 + Math.floor(Math.random() * (n - 1)), false); return; }
-  const steps = Math.min(n, 12) + Math.floor(Math.random() * n);
-  tonight.spinning = true;
-  let k = 0;
-  const tick = () => {
-    if (!document.getElementById('cyl')) { tonight.spinning = false; return; }
-    turn(1);
-    k++;
-    if (k >= steps) { tonight.spinning = false; return; }
-    const p = k / steps;
-    setTimeout(tick, 45 + 260 * p * p * p);
-  };
-  tick();
+  if (n < 2) return;
+  turn(1 + Math.floor(Math.random() * (n - 1)));
 }
 
-// Drag or swipe the stage, and the wheel sideways, to turn it; arrow keys too.
-let drag = null;
-document.addEventListener('pointerdown', (ev) => {
-  const st = ev.target.closest('#stage');
-  if (!st || ev.target.closest('button')) return;
-  drag = { x: ev.clientX, moved: 0, id: ev.pointerId };
-});
-document.addEventListener('pointermove', (ev) => {
-  if (!drag || ev.pointerId !== drag.id) return;
-  const dx = ev.clientX - drag.x;
-  if (Math.abs(dx) > 70) { turn(dx < 0 ? 1 : -1); drag.x = ev.clientX; drag.moved++; }
-});
-document.addEventListener('pointerup', () => { if (drag) setTimeout(() => { drag = null; }, 0); });
-document.addEventListener('click', (ev) => {
-  const ch = ev.target.closest('#cyl .chamber');
-  if (!ch) return;
-  if (drag?.moved) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
-  if (!ch.classList.contains('front')) {
-    // A side poster comes round instead of opening.
-    ev.preventDefault();
-    ev.stopImmediatePropagation();
-    const n = stageList.length;
-    let d = Number(ch.dataset.i) - tonight.at;
-    if (d > n / 2) d -= n;
-    if (d < -n / 2) d += n;
-    turn(d);
-  }
-}, true);
-let wheelAcc = 0;
-document.addEventListener('wheel', (ev) => {
-  if (!ev.target.closest?.('#stage') || Math.abs(ev.deltaX) <= Math.abs(ev.deltaY)) return;
-  ev.preventDefault();
-  wheelAcc += ev.deltaX;
-  if (Math.abs(wheelAcc) > 60) { turn(wheelAcc > 0 ? 1 : -1); wheelAcc = 0; }
-}, { passive: false });
 document.addEventListener('keydown', (ev) => {
   if (route().name !== 'tonight' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
   if (ev.key === 'ArrowRight') { ev.preventDefault(); turn(1); }
   if (ev.key === 'ArrowLeft') { ev.preventDefault(); turn(-1); }
 });
-document.addEventListener('change', (ev) => {
-  const k = ev.target.dataset?.tonight;
-  if (!k) return;
-  tonight[k] = ev.target.value;
-  tonight.at = 0;
-  render();
-});
-
 // ---------- search / add ----------
 
 const hits = new Map(); // id → search hit
@@ -1042,7 +987,7 @@ const detailsCache = new Map(); // id → details (fetched for a preview)
 let searchSeq = 0;
 
 function addPage() {
-  return `<div class="narrow">
+  return `<div class="page narrow">
     <h1 class="page-title">What did you watch?</h1><p class="subline">Search Wikipedia and TVmaze for a film or a show.</p>
     <div class="tools"><label class="search">${I.search}<input id="add-q" type="search" placeholder="Film or show" value="${esc(state.addQuery)}" autocomplete="off" autofocus></label></div>
     <div id="results" class="results">${state.addResults || ''}</div>
@@ -1099,14 +1044,10 @@ function newPage(id) {
   }
   return `<div class="title-page">
     <div class="title-bar"><a class="icon-btn" href="#/add" data-act="back" aria-label="Back">${I.back}</a></div>
-    ${stageHero({ ...d, id, lines: [] })}
-    <div class="stage-body">
-      ${ratingsStrip(d)}
-      <div class="primary-action ${ratingsOf(d).length ? '' : 'no-ratings'}">
+    ${stageHero({ ...d, id, lines: [] }, `<div class="primary-action">
         <a class="btn primary big" href="#/log/new/${enc(id)}">${I.edit}Log it</a>
         <button class="btn tonal big" data-act="add-list" data-id="${esc(id)}">${I.bookmark}Add to watchlist</button>
-      </div>
-    </div>
+      </div>`)}
   </div>`;
 }
 
@@ -1216,11 +1157,13 @@ function logPage() {
   const showWhy = f.why.trim() || f.revealed.has('why');
   const showMood = f.mood.trim() || f.revealed.has('mood');
   const chips = [!showWhy && ['why', 'Why this score'], !showMood && ['mood', 'State of mind']].filter(Boolean);
-  return `<div class="narrow">
+  return `<div class="page log-page">
     <a class="back" href="#/diary" data-act="back">${I.back}Cancel</a>
+    <div class="log-grid"><aside class="log-side">
     <h1 class="page-title">${f.id && !f.finish ? 'Edit' : 'Log'}</h1>
     <div class="log-film">${t.poster ? `<div class="art" style="background-image:url('${cssUrl(t.poster)}')"></div><img src="${esc(t.poster)}" alt="" referrerpolicy="no-referrer">` : '<div class="noart"></div>'}
       <div><div class="n">${esc(t.name)}</div><div class="quiet">${esc([years(t), t.credit].filter(Boolean).join(' · '))}</div></div></div>
+    </aside><div class="log-main">
 
     <div class="fields">
       <div class="field"><span class="lab">When did you watch it?</span>
@@ -1273,6 +1216,7 @@ function logPage() {
       ${f.confirmDelete ? `<div class="confirm grow"><span class="grow">Delete this watch${f.memos.length ? ' and its voice memos' : ''}?</span><button class="btn text small" data-act="del-no">Keep</button><button class="btn primary small" data-act="del-yes">Delete</button></div>`
     : `${f.id && !f.finish ? '<button class="btn danger" data-act="del-ask">Delete</button>' : ''}<span class="grow"></span><a class="btn text" href="#/diary" data-act="back">Cancel</a><button class="btn primary" data-act="save">${f.id && !f.finish ? 'Save' : 'Save to diary'}</button>`}
     </div>
+    </div></div>
   </div>`;
 }
 
@@ -1527,7 +1471,7 @@ function render() {
     }
     case 'add': content = addPage(); title = 'Add · Rivedi'; break;
     case 'story': content = storyPage(r.a); title = 'Story · Rivedi'; break;
-    case 'tonight': tab = 'watchlist'; content = tonightPage(); title = 'Tonight · Rivedi'; break;
+    case 'tonight': tab = 'tonight'; content = tonightPage(); title = 'Tonight · Rivedi'; break;
     case 'new': content = newPage(r.a); break;
     case 'log': {
       if (r.a === 'new') {
@@ -1562,12 +1506,8 @@ function render() {
   // Lists keep their place when you come back to them; everything else opens at its top (0.94.7).
   if (entering) window.scrollTo(0, ['diary', 'watchlist'].includes(r.name) || r.name === '' ? (scrollAt.get(key) || 0) : 0); else window.scrollTo(0, y);
   state.lastRoute = key;
-  slideSegs();
-  if (entering || state.animateNext) enter(document.querySelector('main'));
-  document.querySelector('main')?.classList.toggle('flown', !!state.flying);
-  state.animateNext = false;
   if (r.name === 'story') drawStory();
-  if (r.name === 'tonight') placeStage(false);
+  if (r.name === 'tonight') placeStage();
   if (r.name === 'add') {
     const inp = document.getElementById('add-q');
     inp?.focus();
@@ -1576,61 +1516,11 @@ function render() {
   onScroll();
 }
 
-// ---------- motion ----------
-
-const motionOK = () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** A page or list arriving: it fades up, its rows and posters following one after another. */
-function enter(root) {
-  if (!root || !motionOK()) return;
-  root.classList.remove('entering');
-  void root.offsetWidth;
-  let i = 0;
-  root.querySelectorAll('.row, .tile, .card, .fields > .field, .heading, .group-title').forEach((el) => {
-    if (el.getBoundingClientRect().top > window.innerHeight + 200) return; // below the fold: just there
-    el.style.setProperty('--i', String(Math.min(i++, 16)));
-  });
-  root.classList.add('entering');
-  clearTimeout(root.__enterTimer);
-  root.__enterTimer = setTimeout(() => root.classList.remove('entering'), 1200);
-}
-
-/** Segmented pills and the tab underline slide from where they were to the chosen option. */
-const segAt = new Map();
-function slideSegs() {
-  document.querySelectorAll('[data-seg]').forEach((seg) => {
-    let ind = seg.querySelector(':scope > .ind');
-    if (!ind) {
-      ind = document.createElement('span');
-      ind.className = 'ind';
-      seg.prepend(ind);
-    }
-    const on = seg.querySelector(':scope > .on');
-    if (!on) { ind.style.opacity = '0'; segAt.delete(seg.dataset.seg); return; }
-    ind.style.opacity = '';
-    const box = { x: on.offsetLeft, w: on.offsetWidth };
-    const key = seg.dataset.seg;
-    const was = segAt.get(key);
-    const put = (b) => { ind.style.transform = `translateX(${b.x}px)`; ind.style.width = `${b.w}px`; };
-    ind.style.transition = 'none';
-    put(was && motionOK() ? was : box);
-    if (was && motionOK() && (was.x !== box.x || was.w !== box.w)) {
-      void ind.offsetWidth;
-      ind.style.transition = '';
-      put(box);
-    } else {
-      requestAnimationFrame(() => { ind.style.transition = ''; });
-    }
-    segAt.set(key, box);
-  });
-}
-window.addEventListener('resize', () => { segAt.clear(); slideSegs(); });
 // A ⋮ or sort menu closes on a click anywhere else, or Escape.
 document.addEventListener('click', (ev) => {
   document.querySelectorAll('details.more[open]').forEach((d) => { if (!d.contains(ev.target) || ev.target.closest('.menu a, .menu button')) d.open = false; });
 });
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') document.querySelectorAll('details.more[open]').forEach((d) => { d.open = false; }); });
-document.fonts?.ready.then(() => { segAt.clear(); slideSegs(); });
 
 // ---------- the long-press window (app 0.93.11, Peek.kt) ----------
 //
@@ -1805,7 +1695,8 @@ function closePeek(now = false) {
   if (!peek) return;
   const { layer } = peek;
   peek = null;
-  if (now || !motionOK()) { layer.remove(); return; }
+  layer.remove();
+  return;
   layer.classList.remove('open');
   setTimeout(() => layer.remove(), 220);
 }
@@ -1898,9 +1789,15 @@ const actions = {
     }
   },
   menu() { menuOpen = !menuOpen; render(); },
+  keys() { menuOpen = false; render(); showKeys(); },
   async 'sync-now'() {
     menuOpen = false;
-    if (!Drive.hasToken()) return actions.reconnect();
+    if (!Drive.hasToken()) {
+      // The click itself has asked Google for a new token (renewOnGesture); it syncs when that lands.
+      if (Drive.state.needsToken) return actions.reconnect();
+      render();
+      return;
+    }
     render();
     await Drive.sync().catch(() => {});
   },
@@ -1925,8 +1822,7 @@ const actions = {
     savePrefs();
     const y = window.scrollY;
     render();
-    enter(document.getElementById('list'));
-    window.scrollTo(0, Math.min(y, document.querySelector('.tools')?.offsetTop ?? 0));
+    window.scrollTo(0, Math.min(y, document.querySelector('.page-head')?.offsetTop ?? 0));
   },
   pin(el) {
     const t = Store.title(el.dataset.id);
@@ -1965,7 +1861,6 @@ const actions = {
     storyOpt.template = el.dataset.v;
     saveStoryOpt();
     el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
-    slideSegs();
     drawStory();
   },
   'story-opt'(el) {
@@ -2005,6 +1900,16 @@ const actions = {
     render();
   },
   'stage-step'(el) { turn(Number(el.dataset.d)); },
+  'tonight-set'(el) {
+    tonight[el.dataset.k] = el.dataset.v;
+    tonight.at = 0;
+    render();
+  },
+  'tonight-pick'(el) {
+    tonight.at = Number(el.dataset.i);
+    placeStage();
+    document.getElementById('tn-spot')?.scrollIntoView({ block: 'nearest' });
+  },
   shuffle() { spin(); },
   mood(el) {
     const g = el.dataset.g;
@@ -2033,8 +1938,7 @@ const actions = {
     savePrefs();
     const y = window.scrollY;
     render();
-    enter(document.getElementById('list'));
-    window.scrollTo(0, Math.min(y, document.querySelector('.tools')?.offsetTop ?? 0));
+    window.scrollTo(0, Math.min(y, document.querySelector('.page-head')?.offsetTop ?? 0));
   },
   list(el) {
     Store.setWatchlist(el.dataset.id, true);
@@ -2237,47 +2141,12 @@ document.addEventListener('keydown', (ev) => {
 let navCount = 1;
 const scrollAt = new Map();
 let shownHash = location.hash;
-// Poster to page (Shared.kt): the poster you click grows into the title page's poster, and Back shrinks it home.
-let flyFrom = null;
-document.addEventListener('click', (ev) => {
-  const a = ev.target.closest('a[href^="#/t/"]');
-  flyFrom = a && !a.closest('.peek-layer') ? a.querySelector('.poster, .thumb, .hc-poster') : null;
-}, true);
-function posterIn(sel) {
-  const el = document.querySelector(sel);
-  if (!el) return null;
-  const r = el.getBoundingClientRect();
-  return r.bottom > 0 && r.top < window.innerHeight ? el : null;
-}
 window.addEventListener('hashchange', () => {
   navCount++;
   menuOpen = false;
   scrollAt.set(shownHash, window.scrollY);
-  const was = shownHash;
   shownHash = location.hash;
-  const next = route();
-  const fromTitle = /^#\/t\//.test(was) ? decodeURIComponent(was.slice(4).split('?')[0]) : null;
-  let src = null;
-  let find = null;
-  if (next.name === 't' && flyFrom?.isConnected) { src = flyFrom; find = () => document.querySelector('.stage .poster'); }
-  else if (fromTitle && ['diary', 'watchlist', ''].includes(next.name)) {
-    src = posterIn('.stage .poster');
-    const href = `#/t/${enc(fromTitle)}`;
-    find = () => [...document.querySelectorAll(`a[href="${CSS.escape(href)}"]`)].map((a) => a.querySelector('.poster, .thumb')).find((p) => p && (() => { const r = p.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight; })());
-  }
-  flyFrom = null;
-  if (!src || !document.startViewTransition || !motionOK()) { render(); return; }
-  src.style.viewTransitionName = 'poster';
-  let dst = null;
-  const vt = document.startViewTransition(() => {
-    src.style.viewTransitionName = '';
-    state.flying = true;
-    render();
-    state.flying = false;
-    dst = find();
-    if (dst) dst.style.viewTransitionName = 'poster';
-  });
-  vt.finished.finally(() => { if (dst) dst.style.viewTransitionName = ''; });
+  render();
 });
 window.addEventListener('scroll', onScroll, { passive: true });
 window.addEventListener('beforeunload', (ev) => {
@@ -2300,21 +2169,19 @@ Drive.onState(async (s) => {
   const bar = document.querySelector('.bar');
   if (!bar || route().name === 'log') {
     // Keep the log as it is; only refresh the sync text.
-    const sync = document.querySelector('.sync');
-    if (sync) {
+    document.querySelectorAll('.sync').forEach((sync) => {
       sync.className = `sync ${s.busy ? 'busy' : s.error ? 'err' : ''}`;
       sync.querySelector('.txt').textContent = s.busy ? 'Syncing…' : s.error || (s.needsToken ? 'Not syncing' : agoText(s.lastSync));
-    }
+    });
     if (!bar) render();
     return;
   }
   const r = route();
   if ((r.name === 'diary' || r.name === 'watchlist') && document.activeElement?.id === 'q') {
-    const sync = document.querySelector('.sync');
-    if (sync) {
+    document.querySelectorAll('.sync').forEach((sync) => {
       sync.className = `sync ${s.busy ? 'busy' : s.error ? 'err' : ''}`;
       sync.querySelector('.txt').textContent = s.busy ? 'Syncing…' : s.error || (s.needsToken ? 'Not syncing' : agoText(s.lastSync));
-    }
+    });
     return;
   }
   render();
@@ -2328,18 +2195,28 @@ setInterval(() => {
   if (document.visibilityState === 'visible' && Drive.connected() && Drive.hasToken()) Drive.sync().catch(() => {});
 }, 5 * 60_000);
 setInterval(() => {
-  const t = document.querySelector('.sync .txt');
   const s = Drive.state;
-  if (t && !s.busy && !s.error && !s.needsToken) t.textContent = agoText(s.lastSync);
+  if (!s.busy && !s.error && !s.needsToken) document.querySelectorAll('.sync .txt').forEach((t) => { t.textContent = agoText(s.lastSync); });
 }, 30_000);
 
 // ---------- start ----------
 
+// Staying signed in: Google's browser tokens last an hour, so the next click or key press after it nears its end
+// renews it quietly (drive.js). The Reconnect button only shows when Google says it needs you.
+const renewOnGesture = (ev) => {
+  if (!Drive.connected() || !Drive.wantsRenewal()) return;
+  if (ev.target?.closest?.('[data-act=reconnect], [data-act=connect], [data-act=sign-out]')) return;
+  Drive.renewQuietly();
+};
+document.addEventListener('click', renewOnGesture, true);
+document.addEventListener('keydown', renewOnGesture, true);
+
 (async () => {
   await Store.load();
+  Drive.prepare();
   render();
   if (Drive.connected()) {
     if (Drive.hasToken()) Drive.sync().catch(() => {});
-    else { Drive.state.needsToken = true; render(); }
+    else Drive.markExpired();
   }
 })();

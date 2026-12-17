@@ -1,13 +1,13 @@
-import * as Store from './store.js?v=8';
-import * as Drive from './drive.js?v=8';
-import * as Wiki from './wiki.js?v=8';
-import { CLIENT_ID } from './config.js?v=8';
-import * as Story from './story.js?v=8';
-import * as Voice from './voice.js?v=8';
+import * as Store from './store.js?v=9';
+import * as Drive from './drive.js?v=9';
+import * as Wiki from './wiki.js?v=9';
+import { CLIENT_ID } from './config.js?v=9';
+import * as Story from './story.js?v=9';
+import * as Voice from './voice.js?v=9';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
   ENERGY, SETUPS, ATTENTION, COMPANY, SETUP, FOCUS, WITH, NONE, placeOf, attentionOf, companyOf, lastSetup, howLine, notesOf, optLabel,
-} from './model.js?v=8';
+} from './model.js?v=9';
 
 // ---------- little helpers ----------
 
@@ -368,7 +368,7 @@ function prefSeg(label, k, opts) {
 }
 /** A page's head: the serif title and its count on the left, the tools on the right (they drop below on a phone). */
 function pageHead(title, sub, tools, extra = '') {
-  return `<header class="page-head"><div class="ph-text"><h1 class="page-title">${title}</h1>${sub ? `<p class="subline">${sub}</p>` : ''}</div>${extra}<div class="ph-tools">${tools}</div></header>`;
+  return `<header class="page-head"><div class="ph-text"><h1 class="page-title">${title}</h1>${sub ? `<p class="subline">${sub}</p>` : ''}${extra}</div><div class="ph-tools">${tools}</div></header>`;
 }
 
 function diaryPage() {
@@ -911,7 +911,7 @@ function tonightPage() {
     ${narrowing ? '<button class="btn text small" data-act="tonight-reset">Reset</button>' : ''}`;
   const sub = stageList.length ? `${plural(stageList.length, kind1(tonight.kind), kindN(tonight.kind))} to choose from` : '';
   const picks = stageList.length > 1
-    ? `<section class="tn-picks"><div class="heading">Also fits · ${stageList.length - 1}</div><div class="wall tn-wall" id="tn-wall">${stageList.map((f, i) => `<button class="gtile tn-pick" data-act="tonight-pick" data-i="${i}" aria-label="${esc(f.t.name)}">${posterBox(f.t, f.seen && f.score != null ? pill(f.score, 'solid') : '')}</button>`).join('')}</div></section>`
+    ? `<section class="tn-picks"><div class="heading">Everything that fits · ${stageList.length}</div><div class="wall tn-wall" id="tn-wall">${stageList.map((f, i) => `<button class="gtile tn-pick" data-act="tonight-pick" data-i="${i}" aria-label="${esc(f.t.name)}">${posterBox(f.t, f.seen && f.score != null ? pill(f.score, 'solid') : '')}</button>`).join('')}</div></section>`
     : '';
   return `<div class="page tonight">
     ${pageHead('Tonight', sub, tools)}

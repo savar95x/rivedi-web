@@ -1,7 +1,7 @@
 // Film and show data from Wikipedia + Wikidata (no key, open data) and TVmaze for shows: the same sources and the
 // same rules as the phone (Wiki.kt, Maze.kt, Extras.kt), so a title added here is the title the phone would add.
 
-import { DETAILS_V } from './model.js?v=8';
+import { DETAILS_V } from './model.js?v=9';
 
 const WP = 'https://en.wikipedia.org/w/api.php';
 const WD = 'https://www.wikidata.org/w/api.php';
