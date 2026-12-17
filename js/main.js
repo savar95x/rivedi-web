@@ -1,13 +1,13 @@
-import * as Store from './store.js?v=10';
-import * as Drive from './drive.js?v=10';
-import * as Wiki from './wiki.js?v=10';
-import { CLIENT_ID } from './config.js?v=10';
-import * as Story from './story.js?v=10';
-import * as Voice from './voice.js?v=10';
+import * as Store from './store.js?v=11';
+import * as Drive from './drive.js?v=11';
+import * as Wiki from './wiki.js?v=11';
+import { CLIENT_ID } from './config.js?v=11';
+import * as Story from './story.js?v=11';
+import * as Voice from './voice.js?v=11';
 import {
   scoreText, years, part, progress, argb, axisLabel, today, ymd, dayToIso, isoToDay, epochDay, looksBackfilled, HEADLINE,
   ENERGY, SETUPS, ATTENTION, COMPANY, SETUP, FOCUS, WITH, NONE, placeOf, attentionOf, companyOf, lastSetup, howLine, notesOf, optLabel,
-} from './model.js?v=10';
+} from './model.js?v=11';
 
 // ---------- little helpers ----------
 
@@ -400,7 +400,8 @@ function diaryPage() {
   const tools = `${searchBar(`Search ${plural(Store.diary().length, 'title', 'titles')}`, q)}
     ${sortPick('diarySort', [['date', 'Date'], ['rating', 'Rating']])}
     ${viewPick('diaryView')}`;
-  return `<div class="page ${gallery ? 'is-wide' : ''}">
+  // One width for List and Gallery (web 1.1), so switching never moves the tools.
+  return `<div class="page list-page">
     ${pageHead('Diary', sub, tools)}
     <div id="spot">${gallery || q ? '' : spotCard()}</div>
     <div id="list" class="${gallery ? 'is-gallery' : ''}">${diaryList(q)}</div>
@@ -466,7 +467,7 @@ function watchlistPage() {
   const tools = `${searchBar('Search your watchlist', q)}
     ${sortPick('wlSort', [['added', 'Newest first'], ['added-old', 'Oldest first']])}
     ${viewPick('wlView')}`;
-  return `<div class="page wl-page ${prefs.wlView === 'gallery' ? 'is-wide' : ''}">
+  return `<div class="page list-page wl-page">
     ${pageHead('Watchlist', '', tools, `<a class="btn tonal small ph-tonight" href="#/tonight" data-act="tonight-open">${I.movie}What to watch tonight</a>`)}
     ${tabs}
     <div id="list" class="${prefs.wlView === 'gallery' ? 'is-gallery' : ''}">${wlList(q)}</div>
